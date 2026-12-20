@@ -1,0 +1,210 @@
+@import 'leaflet/dist/leaflet.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Space Grotesk', 'Bricolage Grotesque', system-ui, sans-serif;
+    background-color: #FAFBF1;
+    color: #111111;
+  }
+
+  html.dark {
+    background-color: #141414;
+    color: #FAFBF1;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #FAFBF1;
+    color: #111111;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html.dark body {
+    background-color: #141414;
+    color: #FAFBF1;
+  }
+}
+
+@layer components {
+  .nb-card {
+    border: 3px solid #111111;
+    border-radius: 12px;
+    box-shadow: 6px 8px 0 #111111;
+  }
+
+  html.dark .nb-card-surface {
+    background-color: #1F1F1F;
+    border-color: #FAFBF1;
+    box-shadow: 6px 8px 0 #000000;
+    color: #FAFBF1;
+  }
+
+  .nb-card-surface {
+    background-color: #FFFFFF;
+    border: 3px solid #111111;
+    border-radius: 12px;
+    box-shadow: 6px 8px 0 #111111;
+  }
+
+  .nb-btn {
+    background-color: #FFDF00;
+    color: #111111;
+    border: 3px solid #111111;
+    border-radius: 8px;
+    box-shadow: 4px 5px 0 #111111;
+    font-weight: 800;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+    cursor: pointer;
+  }
+
+  .nb-btn:hover:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 2px 3px 0 #111111;
+  }
+
+  .nb-btn:active:not(:disabled) {
+    transform: translate(4px, 4px);
+    box-shadow: 0 0 0 #111111;
+  }
+
+  .nb-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .nb-btn-white {
+    background-color: #FFFFFF;
+    color: #111111;
+    border: 3px solid #111111;
+    border-radius: 8px;
+    box-shadow: 3px 4px 0 #111111;
+    font-weight: 700;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+    cursor: pointer;
+  }
+
+  html.dark .nb-btn-white {
+    background-color: #2A2A2A;
+    color: #FAFBF1;
+    border-color: #FAFBF1;
+    box-shadow: 3px 4px 0 #000000;
+  }
+
+  .nb-btn-white:hover:not(:disabled) {
+    transform: translate(1.5px, 1.5px);
+    box-shadow: 1.5px 2px 0 #111111;
+  }
+
+  .nb-input {
+    width: 100%;
+    background-color: #FFFFFF;
+    color: #111111;
+    border: 2.5px solid #111111;
+    border-radius: 8px;
+    padding: 0.65rem 0.85rem;
+    font-weight: 600;
+    outline: none;
+    transition: box-shadow 0.12s ease;
+  }
+
+  .nb-input:focus {
+    box-shadow: 3px 3px 0 #111111;
+  }
+
+  html.dark .nb-input {
+    background-color: #262626;
+    color: #FAFBF1;
+    border-color: #FAFBF1;
+  }
+
+  html.dark .nb-input:focus {
+    box-shadow: 3px 3px 0 #FFDF00;
+  }
+
+  .nb-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: 2.5px solid #111111;
+    border-radius: 6px;
+    box-shadow: 2.5px 3px 0 #111111;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+}
+
+.leaflet-container {
+  font-family: 'Space Grotesk', sans-serif !important;
+  z-index: 1;
+}
+
+@keyframes kecBusBounce {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes kecWheelSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kecSpeedLines {
+  0% {
+    opacity: 0.95;
+    transform: translateX(0px);
+  }
+  100% {
+    opacity: 0.15;
+    transform: translateX(-6px);
+  }
+}
+
+@keyframes kecLivePulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.85;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.kec-bus-running {
+  animation: kecBusBounce 0.45s ease-in-out infinite;
+}
+
+.kec-bus-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.kec-bus-running .kec-bus-wheel {
+  animation: kecWheelSpin 0.45s linear infinite;
+}
+
+.kec-bus-speed-lines {
+  animation: kecSpeedLines 0.55s ease-in-out infinite alternate;
+}
+
+.kec-bus-pulse-ring {
+  animation: kecLivePulse 1.6s ease-out infinite;
+}
