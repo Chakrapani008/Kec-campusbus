@@ -49,7 +49,7 @@ const locationSchema = new mongoose.Schema(
     timestamp: {
       type: Date,
       default: Date.now,
-      index: true,
+      required: true,
     },
     isSimulated: {
       type: Boolean,
@@ -61,5 +61,10 @@ const locationSchema = new mongoose.Schema(
 
 locationSchema.index({ trip: 1, timestamp: -1 });
 locationSchema.index({ bus: 1, timestamp: -1 });
+// Single-field TTL index: automatically expires GPS history records after 24 hours (86400 seconds)
+locationSchema.index(
+  { timestamp: 1 },
+  { expireAfterSeconds: 86400, name: 'timestamp_ttl_24h' }
+);
 
 export const Location = mongoose.model('Location', locationSchema);

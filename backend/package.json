@@ -10,6 +10,7 @@
     "init-admin": "node scripts/initAdmin.js",
     "seed": "node scripts/seedDemo.js",
     "test-email": "node scripts/testEmail.js",
+    "ensure-gps-ttl": "node scripts/ensureGpsTtlIndex.js",
     "test": "vitest run"
   },
   "dependencies": {

@@ -24,6 +24,19 @@ export const env = {
   adminName: process.env.ADMIN_NAME || 'KEC Transport Admin',
   frontendUrl: (process.env.FRONTEND_URL || 'http://localhost:5173').trim(),
   gpsStaleThresholdMs: Number(process.env.GPS_STALE_MS) || 120 * 1000,
+  gpsRetentionSeconds:
+    Number(process.env.GPS_RETENTION_SECONDS) > 0
+      ? Number(process.env.GPS_RETENTION_SECONDS)
+      : 86400,
+  gpsHistoryIntervalSeconds:
+    process.env.GPS_HISTORY_INTERVAL_SECONDS !== undefined &&
+    Number(process.env.GPS_HISTORY_INTERVAL_SECONDS) >= 0
+      ? Number(process.env.GPS_HISTORY_INTERVAL_SECONDS)
+      : 10,
+  gpsMaxAccuracyMeters:
+    Number(process.env.GPS_MAX_ACCURACY_METERS) > 0
+      ? Number(process.env.GPS_MAX_ACCURACY_METERS)
+      : 500,
   smtp: {
     host: (process.env.SMTP_HOST || '').trim(),
     port: Number(process.env.SMTP_PORT) || 587,
@@ -54,6 +67,11 @@ export function validateStartupEnvironment() {
   }
   if (env.smtp.port === 587 && env.smtp.secure) {
     warnings.push('SMTP_PORT is 587 but SMTP_SECURE is true; STARTTLS requires SMTP_SECURE=false.');
+  }
+  if (env.nodeEnv === 'production' && env.gpsRetentionSeconds < 86400) {
+    warnings.push(
+      `GPS_RETENTION_SECONDS is set to ${env.gpsRetentionSeconds}s in production; expected 86400s (24 hours).`
+    );
   }
   return warnings;
 }

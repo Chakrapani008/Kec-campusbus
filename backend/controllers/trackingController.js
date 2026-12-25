@@ -14,6 +14,11 @@ import {
 import { emitToAuthorizedRooms, getIo } from '../sockets/socketHandler.js';
 import { resolveStudentAssignment } from '../services/studentAccessService.js';
 import { toIstDateString } from '../utils/timeUtils.js';
+import { env } from '../config/env.js';
+import {
+  isValidGpsFix,
+  shouldPersistLocationFix,
+} from '../services/gpsRetentionService.js';
 
 async function notifyBusStudents({
   trip,
@@ -99,19 +104,17 @@ export const updateDriverGps = asyncHandler(async (req, res) => {
 
   const timestamp = new Date();
   const speedKmh = typeof speed === 'number' ? Number(speed.toFixed(1)) : null;
+  const accuracyMeters = typeof accuracy === 'number' ? accuracy : null;
+  const headingDeg = typeof heading === 'number' ? heading : null;
 
-  const locationDoc = await Location.create({
-    bus: busId,
-    trip: trip._id,
-    driver: req.user._id,
+  const fixValidation = isValidGpsFix({
     latitude,
     longitude,
-    accuracy: typeof accuracy === 'number' ? accuracy : null,
-    speed: speedKmh,
-    heading: typeof heading === 'number' ? heading : null,
-    timestamp,
-    isSimulated: false,
+    accuracy: accuracyMeters,
   });
+  if (!fixValidation.valid) {
+    throw new AppError(fixValidation.reason, 400);
+  }
 
   const stops = trip.route?.stops || [];
   const progress = evaluateStopsAndProgress({
@@ -125,12 +128,43 @@ export const updateDriverGps = asyncHandler(async (req, res) => {
     confirmationSource: 'gps',
   });
 
+  const hasStopEvent =
+    (progress.reachedEvents?.length || 0) > 0 ||
+    (progress.departedEvents?.length || 0) > 0;
+
+  const shouldPersist = shouldPersistLocationFix({
+    prevLat: trip.lastLatitude,
+    prevLng: trip.lastLongitude,
+    prevAt: trip.lastLocationAt,
+    nextLat: latitude,
+    nextLng: longitude,
+    speedKmh,
+    now: timestamp,
+    intervalSeconds: env.gpsHistoryIntervalSeconds,
+    hasStopEvent,
+  });
+
+  if (shouldPersist) {
+    await Location.create({
+      bus: busId,
+      trip: trip._id,
+      driver: req.user._id,
+      latitude,
+      longitude,
+      accuracy: accuracyMeters,
+      speed: speedKmh,
+      heading: headingDeg,
+      timestamp,
+      isSimulated: false,
+    });
+  }
+
   await Trip.findByIdAndUpdate(trip._id, {
     $set: {
       lastLatitude: latitude,
       lastLongitude: longitude,
       lastSpeedKmh: speedKmh,
-      lastAccuracyMeters: typeof accuracy === 'number' ? accuracy : null,
+      lastAccuracyMeters: accuracyMeters,
       lastLocationAt: timestamp,
       currentStopIndex: progress.currentStopIndex,
       completedStopIndices: progress.completedStopIndices,
@@ -173,9 +207,9 @@ export const updateDriverGps = asyncHandler(async (req, res) => {
     driverId: String(req.user._id),
     latitude,
     longitude,
-    accuracy: locationDoc.accuracy,
+    accuracy: accuracyMeters,
     speed: speedKmh,
-    heading: locationDoc.heading,
+    heading: headingDeg,
     timestamp,
     progress,
     eta,
@@ -237,6 +271,7 @@ export const updateDriverGps = asyncHandler(async (req, res) => {
     success: true,
     location: livePayload,
     gpsSessionId: session.sessionId,
+    locationPersisted: shouldPersist,
   });
 });
 
@@ -350,7 +385,12 @@ export const getTripLocationHistory = asyncHandler(async (req, res) => {
     }
   }
 
-  const locations = await Location.find({ trip: tripId, isSimulated: { $ne: true } })
+  const cutoff = new Date(Date.now() - env.gpsRetentionSeconds * 1000);
+  const locations = await Location.find({
+    trip: tripId,
+    isSimulated: { $ne: true },
+    timestamp: { $gte: cutoff },
+  })
     .sort({ timestamp: 1 })
     .limit(500);
 

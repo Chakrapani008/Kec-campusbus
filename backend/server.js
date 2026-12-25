@@ -3,12 +3,35 @@ import app from './app.js';
 import { env, validateStartupEnvironment } from './config/env.js';
 import { connectDatabase } from './config/db.js';
 import { initSocketServer } from './sockets/socketHandler.js';
+import {
+  ensureLocationTtlIndex,
+  startGpsRetentionCleanupScheduler,
+} from './services/gpsRetentionService.js';
 
 async function startServer() {
   const warnings = validateStartupEnvironment();
   warnings.forEach((w) => console.warn(`[KEC CampusBus Config Warning] ${w}`));
 
-  await connectDatabase();
+  const connection = await connectDatabase();
+  try {
+    const ttlResult = await ensureLocationTtlIndex(
+      connection,
+      env.gpsRetentionSeconds,
+      'locations'
+    );
+    console.log(
+      `[KEC CampusBus GPS Retention] TTL index "${ttlResult.indexName}" (${ttlResult.expireAfterSeconds}s) status: ${ttlResult.action}`
+    );
+    if (ttlResult.expiredCount > 0) {
+      console.warn(
+        `[KEC CampusBus GPS Retention] ${ttlResult.expiredCount} existing GPS record(s) are older than ${ttlResult.expireAfterSeconds}s and queued for MongoDB TTL deletion.`
+      );
+    }
+  } catch (err) {
+    console.warn('[KEC CampusBus GPS Retention] Unable to verify TTL index:', err.message);
+  }
+  startGpsRetentionCleanupScheduler();
+
   const httpServer = http.createServer(app);
   initSocketServer(httpServer);
 
