@@ -538,8 +538,7 @@ export const DriverDashboardPage: React.FC = () => {
                       </>
                     ) : (
                       <div className="opacity-75">
-                        Keep screen unlocked before driving. HTTPS is required on mobile browsers
-                        for Geolocation API, and mobile OSes pause background tabs when locked.
+                        Keep your screen awake and location services enabled while sharing live GPS.
                       </div>
                     )}
                   </div>

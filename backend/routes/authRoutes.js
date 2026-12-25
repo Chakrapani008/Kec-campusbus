@@ -7,6 +7,7 @@ import {
   forgotPassword,
   resetPassword,
   logout,
+  clearSession,
 } from '../controllers/authController.js';
 import { protect } from '../middleware/auth.js';
 import { authRateLimiter, passwordResetRateLimiter } from '../middleware/rateLimiter.js';
@@ -31,5 +32,6 @@ router.post('/reset-password', passwordResetRateLimiter, validateBody(resetPassw
 router.get('/me', protect, getMe);
 router.put('/change-password', protect, validateBody(changePasswordSchema), changePassword);
 router.post('/logout', protect, logout);
+router.post('/clear-session', clearSession);
 
 export default router;

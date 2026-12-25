@@ -6,20 +6,15 @@ import {
   CalendarClock,
   Bell,
   User,
-  Search,
-  CheckCircle2,
-  Clock,
   AlertTriangle,
   Radio,
   ClipboardCheck,
-  Receipt,
   Phone,
   ShieldCheck,
 } from 'lucide-react';
 import { DashboardLayout, NavTab } from '../../layouts/DashboardLayout';
 import { LiveBusMap } from '../../components/LiveBusMap';
 import { ProfilePanel } from '../../components/ProfilePanel';
-import { BusFeeReceiptPanel } from '../../components/BusFeeReceiptPanel';
 import { RouteTimeline } from '../../components/RouteTimeline';
 import { BoardingPointCard } from '../../components/BoardingPointCard';
 import { api, extractErrorMessage } from '../../services/api';
@@ -28,7 +23,6 @@ import { useAuth } from '../../context/AuthContext';
 import {
   AnnouncementItem,
   AttendanceRequestItem,
-  BusFeeReceiptItem,
   BusRoute,
   DriverDetails,
   FleetTrackingItem,
@@ -39,13 +33,10 @@ import {
 } from '../../types';
 
 export const StudentDashboardPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [activeTab, setActiveTab] = useState<string>('overview');
   const [fleet, setFleet] = useState<FleetTrackingItem[]>([]);
-  const [selectedBusId, setSelectedBusId] = useState<string>('');
   const [routes, setRoutes] = useState<BusRoute[]>([]);
-  const [selectedRouteId, setSelectedRouteId] = useState<string>('');
-  const [routeSearch, setRouteSearch] = useState<string>('');
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [scheduleShift, setScheduleShift] = useState<'all' | 'morning' | 'evening'>('all');
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -53,7 +44,6 @@ export const StudentDashboardPage: React.FC = () => {
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [attendanceRequests, setAttendanceRequests] = useState<AttendanceRequestItem[]>([]);
   const [driverDetails, setDriverDetails] = useState<DriverDetails | null>(null);
-  const [feeReceipts, setFeeReceipts] = useState<BusFeeReceiptItem[]>([]);
   const [eligibleIssues, setEligibleIssues] = useState<{
     incidents: IncidentItem[];
     delayedTrips: Trip[];
@@ -75,7 +65,7 @@ export const StudentDashboardPage: React.FC = () => {
 
   const loadAllData = useCallback(async () => {
     try {
-      const [liveRes, routesRes, schedRes, annRes, notifRes, attRes, drvRes, feeRes] =
+      const [liveRes, routesRes, schedRes, annRes, notifRes, attRes, drvRes] =
         await Promise.all([
           api.get('/tracking/live'),
           api.get('/routes?activeOnly=true'),
@@ -84,7 +74,6 @@ export const StudentDashboardPage: React.FC = () => {
           api.get('/announcements/notifications/me'),
           api.get('/attendance'),
           api.get('/students/driver-details'),
-          api.get('/bus-fees/my-receipts'),
         ]);
 
       const fleetData: FleetTrackingItem[] = liveRes.data.fleet || [];
@@ -96,47 +85,28 @@ export const StudentDashboardPage: React.FC = () => {
       setUnreadCount(notifRes.data.unreadCount || 0);
       setAttendanceRequests(attRes.data.requests || []);
       setDriverDetails(drvRes.data.driverDetails || null);
-      setFeeReceipts(feeRes.data.receipts || []);
       setEligibleIssues(attRes.data.eligibleTriggers || { incidents: [], delayedTrips: [] });
 
-      if (!selectedBusId) {
-        const assigned = user?.assignedBus?._id;
-        if (assigned && fleetData.some((f) => f.bus._id === assigned)) {
-          setSelectedBusId(assigned);
-        } else if (fleetData[0]) {
-          setSelectedBusId(fleetData[0].bus._id);
-        }
-      }
-
-      setAttendanceForm((prev) => {
-        if (prev.busId) return prev;
-        const assigned = user?.assignedBus?._id || fleetData[0]?.bus._id || '';
-        return { ...prev, busId: assigned };
-      });
-
-      if (!selectedRouteId) {
-        const assignedRoute = user?.assignedRoute?._id;
-        if (assignedRoute) setSelectedRouteId(assignedRoute);
-        else if (routesRes.data.routes?.[0]) setSelectedRouteId(routesRes.data.routes[0]._id);
-      }
+      const assignedId = user?.assignedBus?._id || fleetData[0]?.bus._id || '';
+      setAttendanceForm((prev) => ({ ...prev, busId: assignedId }));
     } catch (err) {
       console.error('Failed to load student dashboard:', err);
     } finally {
       setLoading(false);
     }
-  }, [selectedBusId, selectedRouteId, user?.assignedBus?._id, user?.assignedRoute?._id]);
+  }, [user?.assignedBus?._id]);
 
   useEffect(() => {
     loadAllData();
   }, [loadAllData]);
 
-  // Real-time Socket.IO subscription
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
 
-    if (selectedBusId) {
-      socket.emit('tracking:subscribe', { busId: selectedBusId });
+    const assignedBusId = user?.assignedBus?._id || fleet[0]?.bus._id || '';
+    if (assignedBusId) {
+      socket.emit('tracking:subscribe', { busId: assignedBusId });
     }
 
     const handleLocation = (payload: any) => {
@@ -156,7 +126,6 @@ export const StudentDashboardPage: React.FC = () => {
               lastSpeedKmh: payload.speed,
               lastAccuracyMeters: payload.accuracy,
               lastLocationAt: payload.timestamp,
-              isSimulated: payload.isSimulated,
               currentStopIndex: payload.progress?.currentStopIndex ?? 0,
               completedStopIndices: payload.progress?.completedStopIndices ?? [],
             },
@@ -175,6 +144,11 @@ export const StudentDashboardPage: React.FC = () => {
       loadAllData();
     };
 
+    const handleAssignmentUpdated = async () => {
+      await refreshUser();
+      await loadAllData();
+    };
+
     socket.on('bus:location', handleLocation);
     socket.on('trip:started', handleTripChange);
     socket.on('stop:reached', handleTripChange);
@@ -186,7 +160,7 @@ export const StudentDashboardPage: React.FC = () => {
     socket.on('attendance:updated', handleTripChange);
     socket.on('driver:replacement-updated', handleTripChange);
     socket.on('driver:deleted', handleTripChange);
-    socket.on('busfee:updated', handleTripChange);
+    socket.on('student:assignment-updated', handleAssignmentUpdated);
 
     return () => {
       socket.off('bus:location', handleLocation);
@@ -200,9 +174,9 @@ export const StudentDashboardPage: React.FC = () => {
       socket.off('attendance:updated', handleTripChange);
       socket.off('driver:replacement-updated', handleTripChange);
       socket.off('driver:deleted', handleTripChange);
-      socket.off('busfee:updated', handleTripChange);
+      socket.off('student:assignment-updated', handleAssignmentUpdated);
     };
-  }, [selectedBusId, loadAllData]);
+  }, [user?.assignedBus?._id, fleet, loadAllData, refreshUser]);
 
   const handleAttendanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,24 +200,10 @@ export const StudentDashboardPage: React.FC = () => {
     loadAllData();
   };
 
-  const assignedBusSnapshot =
-    fleet.find((f) => f.bus._id === user?.assignedBus?._id) || fleet[0] || null;
-  const activeTrackedBus =
-    fleet.find((f) => f.bus._id === selectedBusId) || assignedBusSnapshot;
-
-  const filteredRoutes = routes.filter((r) => {
-    if (!routeSearch.trim()) return true;
-    const q = routeSearch.toLowerCase();
-    return (
-      r.routeName.toLowerCase().includes(q) ||
-      r.routeCode.toLowerCase().includes(q) ||
-      r.origin.toLowerCase().includes(q) ||
-      r.stops.some((s) => s.name.toLowerCase().includes(q))
-    );
-  });
-
-  const inspectedRoute =
-    filteredRoutes.find((r) => r._id === selectedRouteId) || filteredRoutes[0] || null;
+  const assignedBusSnapshot = fleet[0] || null;
+  const activeTrackedBus = assignedBusSnapshot;
+  const assignedRoute = assignedBusSnapshot?.route || routes[0] || null;
+  const hasAssignedBus = Boolean(user?.assignedBus?._id || assignedBusSnapshot);
 
   const filteredSchedules = schedules.filter((s) =>
     scheduleShift === 'all' ? true : s.shift === scheduleShift
@@ -254,7 +214,6 @@ export const StudentDashboardPage: React.FC = () => {
     { id: 'tracking', label: 'Live Tracking', icon: <MapPin className="w-4 h-4" /> },
     { id: 'routes', label: 'Routes & Stops', icon: <RouteIcon className="w-4 h-4" /> },
     { id: 'schedules', label: 'Bus Schedules', icon: <CalendarClock className="w-4 h-4" /> },
-    { id: 'bus-fees', label: 'Bus Fee Receipt', icon: <Receipt className="w-4 h-4" /> },
     { id: 'attendance', label: 'Attendance Request', icon: <ClipboardCheck className="w-4 h-4" /> },
     {
       id: 'announcements',
@@ -264,6 +223,15 @@ export const StudentDashboardPage: React.FC = () => {
     },
     { id: 'profile', label: 'Profile', icon: <User className="w-4 h-4" /> },
   ];
+
+  const NoBusAssignedNotice = () => (
+    <div className="nb-card bg-[#FFDF00] text-[#111111] p-6 text-center space-y-1">
+      <div className="font-display font-extrabold text-lg">
+        No bus has been assigned to you yet.
+      </div>
+      <p className="text-sm font-bold">Please contact the KEC Transport Department.</p>
+    </div>
+  );
 
   return (
     <DashboardLayout
@@ -306,6 +274,8 @@ export const StudentDashboardPage: React.FC = () => {
                 </button>
               </div>
 
+              {!hasAssignedBus && <NoBusAssignedNotice />}
+
               {/* Assigned Bus Summary Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="nb-card-surface p-4">
@@ -314,7 +284,7 @@ export const StudentDashboardPage: React.FC = () => {
                     {assignedBusSnapshot?.bus.busNumber || 'Not Assigned'}
                   </div>
                   <div className="text-xs font-semibold mt-1">
-                    {assignedBusSnapshot?.bus.registrationNumber || 'Contact KEC Admin'}
+                    {assignedBusSnapshot?.bus.registrationNumber || 'Contact KEC Transport Department'}
                   </div>
                 </div>
 
@@ -322,19 +292,31 @@ export const StudentDashboardPage: React.FC = () => {
                   <div className="text-xs font-extrabold uppercase opacity-70">Current Status</div>
                   <div className="mt-1.5">
                     <span
-                      className={`nb-badge text-xs px-2.5 py-1 text-[#111111] ${
+                      className={`nb-badge text-xs px-2.5 py-1 ${
                         assignedBusSnapshot?.trackingStatus === 'live'
-                          ? 'bg-[#B9EFA5]'
+                          ? 'bg-[#B9EFA5] text-[#111111]'
                           : assignedBusSnapshot?.trackingStatus === 'offline_stale'
-                            ? 'bg-[#FFA1AD]'
-                            : 'bg-[#FFDF00]'
+                            ? 'bg-[#EF4444] text-white'
+                            : assignedBusSnapshot?.trackingStatus === 'waiting_for_gps'
+                              ? 'bg-[#D1D5DB] text-[#111111]'
+                              : assignedBusSnapshot?.trackingStatus === 'needs_driver'
+                                ? 'bg-[#FFA1AD] text-[#111111]'
+                                : assignedBusSnapshot?.trackingStatus === 'completed'
+                                  ? 'bg-[#B9EFA5] text-[#111111]'
+                                  : 'bg-[#FFDF00] text-[#111111]'
                       }`}
                     >
                       {assignedBusSnapshot?.trackingStatus === 'live'
-                        ? 'LIVE TRACKING'
+                        ? 'LIVE'
                         : assignedBusSnapshot?.trackingStatus === 'offline_stale'
-                          ? 'GPS STALE / OFFLINE'
-                          : 'IDLE / SCHEDULED'}
+                          ? 'GPS OFFLINE'
+                          : assignedBusSnapshot?.trackingStatus === 'waiting_for_gps'
+                            ? 'WAITING FOR GPS'
+                            : assignedBusSnapshot?.trackingStatus === 'needs_driver'
+                              ? 'NEEDS DRIVER'
+                              : assignedBusSnapshot?.trackingStatus === 'completed'
+                                ? 'COMPLETED'
+                                : 'IDLE'}
                     </span>
                   </div>
                   <div className="text-xs font-semibold mt-2 truncate">
@@ -512,33 +494,32 @@ export const StudentDashboardPage: React.FC = () => {
           {/* TAB 2: LIVE TRACKING */}
           {activeTab === 'tracking' && (
             <div className="space-y-5">
-              <div className="nb-card-surface p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <h1 className="font-display font-extrabold text-2xl">Live Bus Tracking</h1>
-                  <p className="text-xs font-semibold opacity-80">
-                    Real-time GPS coordinates streamed directly from the bus driver via Socket.IO.
-                  </p>
-                </div>
-                <div className="w-full md:w-80">
-                  <label className="block text-[11px] font-extrabold uppercase mb-1">
-                    Select Bus / Route
-                  </label>
-                  <select
-                    value={selectedBusId}
-                    onChange={(e) => setSelectedBusId(e.target.value)}
-                    className="nb-input text-sm"
+              <div className="nb-card-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h1 className="font-display font-extrabold text-2xl">Live Bus Tracking</h1>
+                {activeTrackedBus && (
+                  <span
+                    className={`nb-badge text-xs px-3 py-1 text-[#111111] self-start sm:self-center ${
+                      activeTrackedBus.trackingStatus === 'live'
+                        ? 'bg-[#B9EFA5]'
+                        : activeTrackedBus.trackingStatus === 'offline_stale'
+                          ? 'bg-[#FFA1AD]'
+                          : 'bg-[#FFDF00]'
+                    }`}
                   >
-                    {fleet.map((item) => (
-                      <option key={item.bus._id} value={item.bus._id}>
-                        {item.bus.busNumber} — {item.route?.routeName || 'Unassigned'} (
-                        {item.trackingStatus === 'live' ? 'LIVE' : item.trackingStatus})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <Radio className="w-3.5 h-3.5" />
+                    {activeTrackedBus.bus.busNumber} •{' '}
+                    {activeTrackedBus.trackingStatus === 'live'
+                      ? 'LIVE TRACKING'
+                      : activeTrackedBus.trackingStatus === 'offline_stale'
+                        ? 'GPS OFFLINE'
+                        : activeTrackedBus.trackingStatus.toUpperCase()}
+                  </span>
+                )}
               </div>
 
-              {activeTrackedBus && (
+              {!activeTrackedBus ? (
+                <NoBusAssignedNotice />
+              ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   <div className="lg:col-span-2 space-y-4">
                     <LiveBusMap
@@ -556,51 +537,64 @@ export const StudentDashboardPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="nb-card-surface p-5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-display font-extrabold text-lg">
-                        {activeTrackedBus.bus.busNumber}
-                      </h2>
-                      <span
-                        className={`nb-badge text-[10px] px-2.5 py-0.5 text-[#111111] ${
-                          activeTrackedBus.trackingStatus === 'live'
-                            ? 'bg-[#B9EFA5]'
-                            : 'bg-[#FFDF00]'
-                        }`}
-                      >
-                        <Radio className="w-3 h-3" />
-                        {activeTrackedBus.trackingStatus.replace('_', ' ')}
-                      </span>
-                    </div>
-
-                    <div className="space-y-2 text-xs font-bold">
-                      <div className="flex justify-between">
-                        <span className="opacity-70">Route</span>
-                        <span>{activeTrackedBus.route?.routeName || '—'}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="opacity-70">Driver</span>
-                        <span>{activeTrackedBus.driver?.name || '—'}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="opacity-70">Current Stop</span>
-                        <span>{activeTrackedBus.progress.currentStop?.name || '—'}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="opacity-70">Next Stop</span>
-                        <span>{activeTrackedBus.progress.nextStop?.name || 'Destination Reached'}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="opacity-70">ETA</span>
-                        <span className="font-extrabold">{activeTrackedBus.eta.etaLabel}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="opacity-70">Last GPS Update</span>
-                        <span>
-                          {activeTrackedBus.activeTrip?.lastLocationAt
-                            ? new Date(activeTrackedBus.activeTrip.lastLocationAt).toLocaleTimeString()
-                            : 'No GPS yet'}
+                  <div className="space-y-4">
+                    <div className="nb-card-surface p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h2 className="font-display font-extrabold text-lg">
+                          Assigned Bus Details
+                        </h2>
+                        <span
+                          className={`nb-badge text-[10px] px-2.5 py-0.5 text-[#111111] ${
+                            activeTrackedBus.trackingStatus === 'live'
+                              ? 'bg-[#B9EFA5]'
+                              : 'bg-[#FFDF00]'
+                          }`}
+                        >
+                          <Radio className="w-3 h-3" />
+                          {activeTrackedBus.trackingStatus.replace('_', ' ')}
                         </span>
+                      </div>
+
+                      <div className="space-y-2 text-xs font-bold">
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Assigned Bus Number</span>
+                          <span className="font-extrabold">{activeTrackedBus.bus.busNumber}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Route Name</span>
+                          <span className="text-right">{activeTrackedBus.route?.routeName || '—'}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Driver Name</span>
+                          <span>{activeTrackedBus.driver?.name || 'Unavailable'}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Driver Contact Number</span>
+                          <span>{activeTrackedBus.driver?.phone || 'Unavailable'}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Current Trip Status</span>
+                          <span>
+                            {driverDetails?.tripStatus ||
+                              (activeTrackedBus.activeTrip ? 'On Route' : 'Scheduled / Idle')}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Next Stop</span>
+                          <span>{activeTrackedBus.progress.nextStop?.name || 'Destination Reached'}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Estimated Arrival Time</span>
+                          <span className="font-extrabold">{activeTrackedBus.eta.etaLabel}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="opacity-70">Last Updated</span>
+                          <span>
+                            {activeTrackedBus.activeTrip?.lastLocationAt
+                              ? new Date(activeTrackedBus.activeTrip.lastLocationAt).toLocaleTimeString()
+                              : 'No GPS yet'}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -626,96 +620,118 @@ export const StudentDashboardPage: React.FC = () => {
           {/* TAB 3: ROUTES & STOPS */}
           {activeTab === 'routes' && (
             <div className="space-y-5">
-              <div className="nb-card-surface p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h1 className="font-display font-extrabold text-2xl">KEC Routes & Stops</h1>
-                  <p className="text-xs font-semibold opacity-75">
-                    Search campus routes, inspect stop timelines, and view route maps.
-                  </p>
-                </div>
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
-                  <input
-                    type="text"
-                    placeholder="Search route or stop name..."
-                    value={routeSearch}
-                    onChange={(e) => setRouteSearch(e.target.value)}
-                    className="nb-input pl-9 text-sm"
-                  />
-                </div>
+              <div className="nb-card-surface p-5 flex flex-wrap items-center justify-between gap-3">
+                <h1 className="font-display font-extrabold text-2xl">Assigned Route & Stops</h1>
+                {assignedRoute && (
+                  <span className="nb-badge bg-[#FFDF00] text-[#111111] text-xs px-3 py-1">
+                    {assignedRoute.routeCode}
+                  </span>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="space-y-3">
-                  {filteredRoutes.map((route) => {
-                    const selected = inspectedRoute?._id === route._id;
-                    return (
-                      <button
-                        key={route._id}
-                        type="button"
-                        onClick={() => setSelectedRouteId(route._id)}
-                        className={`w-full text-left p-4 rounded-[12px] border-[3px] border-[#111111] transition-all ${
-                          selected
-                            ? 'bg-[#FFDF00] text-[#111111] shadow-[5px_6px_0_#111111]'
-                            : 'bg-white dark:bg-[#1F1F1F] shadow-[3px_4px_0_#111111]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-display font-extrabold text-sm">
-                            {route.routeCode}
-                          </span>
-                          {route.isDemoData && (
-                            <span className="text-[10px] font-extrabold uppercase bg-[#A2DCF3] text-[#111111] px-2 py-0.5 rounded border border-[#111111]">
-                              Demo Route
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-extrabold text-base">{route.routeName}</div>
-                        <div className="text-xs font-semibold opacity-80 mt-1">
-                          {route.stops.length} stops • {route.distanceKm} km • ~
-                          {route.estimatedDurationMin} min
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {inspectedRoute && (
-                  <div className="lg:col-span-2 space-y-5">
-                    <LiveBusMap route={inspectedRoute} height="320px" />
-                    <div className="nb-card-surface p-5">
-                      <h2 className="font-display font-extrabold text-xl mb-3">
-                        Ordered Stop Timeline — {inspectedRoute.routeName}
-                      </h2>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-sm text-left">
-                          <thead>
-                            <tr className="border-b-2 border-[#111111] dark:border-[#FAFBF1]">
-                              <th className="py-2 pr-3 font-extrabold">#</th>
-                              <th className="py-2 pr-3 font-extrabold">Stop Name</th>
-                              <th className="py-2 pr-3 font-extrabold">Morning Pickup</th>
-                              <th className="py-2 font-extrabold">Evening Drop</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {inspectedRoute.stops.map((stop, idx) => (
-                              <tr
-                                key={stop._id || idx}
-                                className="border-b border-[#111111]/15 dark:border-[#FAFBF1]/15"
-                              >
-                                <td className="py-2.5 pr-3 font-extrabold">{idx + 1}</td>
-                                <td className="py-2.5 pr-3 font-bold">{stop.name}</td>
-                                <td className="py-2.5 pr-3 font-semibold">{stop.morningTime || '—'}</td>
-                                <td className="py-2.5 font-semibold">{stop.eveningTime || '—'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+              {!assignedRoute ? (
+                <NoBusAssignedNotice />
+              ) : (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <div className="nb-card-surface p-3.5">
+                      <div className="text-[10px] font-extrabold uppercase opacity-70">Route Code</div>
+                      <div className="font-display font-extrabold text-base mt-1">
+                        {assignedRoute.routeCode}
+                      </div>
+                    </div>
+                    <div className="nb-card-surface p-3.5 sm:col-span-2">
+                      <div className="text-[10px] font-extrabold uppercase opacity-70">Route Name</div>
+                      <div className="font-display font-extrabold text-base mt-1">
+                        {assignedRoute.routeName}
+                      </div>
+                    </div>
+                    <div className="nb-card-surface p-3.5">
+                      <div className="text-[10px] font-extrabold uppercase opacity-70">Starting Point</div>
+                      <div className="font-extrabold text-sm mt-1">{assignedRoute.origin}</div>
+                    </div>
+                    <div className="nb-card-surface p-3.5">
+                      <div className="text-[10px] font-extrabold uppercase opacity-70">Destination</div>
+                      <div className="font-extrabold text-sm mt-1">{assignedRoute.destination}</div>
+                    </div>
+                    <div className="nb-card-surface p-3.5">
+                      <div className="text-[10px] font-extrabold uppercase opacity-70">
+                        Stops / Distance / Time
+                      </div>
+                      <div className="font-extrabold text-xs mt-1">
+                        {assignedRoute.stops.length} stops • {assignedRoute.distanceKm} km • ~
+                        {assignedRoute.estimatedDurationMin} min
                       </div>
                     </div>
                   </div>
-                )}
-              </div>
+
+                  {user?.boardingPoint && (
+                    <div className="nb-card bg-[#A2DCF3] text-[#111111] p-4 flex items-center justify-between gap-3">
+                      <div className="text-xs font-extrabold uppercase">Your Boarding Point</div>
+                      <div className="font-display font-extrabold text-base">
+                        {user.boardingPoint}
+                      </div>
+                    </div>
+                  )}
+
+                  <LiveBusMap
+                    fleet={activeTrackedBus ? [activeTrackedBus] : []}
+                    route={assignedRoute}
+                    highlightedBusId={activeTrackedBus?.bus._id || null}
+                    currentStopIndex={activeTrackedBus?.progress.currentStopIndex || 0}
+                    height="320px"
+                  />
+
+                  <div className="nb-card-surface p-5">
+                    <h2 className="font-display font-extrabold text-xl mb-3">
+                      Ordered Stop Timeline — {assignedRoute.routeName}
+                    </h2>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead>
+                          <tr className="border-b-2 border-[#111111] dark:border-[#FAFBF1]">
+                            <th className="py-2 pr-3 font-extrabold">#</th>
+                            <th className="py-2 pr-3 font-extrabold">Stop Name</th>
+                            <th className="py-2 pr-3 font-extrabold">Morning Pickup</th>
+                            <th className="py-2 font-extrabold">Evening Drop</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {[...assignedRoute.stops]
+                            .sort((a, b) => a.order - b.order)
+                            .map((stop, idx) => {
+                              const isBoarding =
+                                Boolean(user?.boardingPoint) &&
+                                stop.name.toLowerCase() === user!.boardingPoint!.toLowerCase();
+                              return (
+                                <tr
+                                  key={stop._id || idx}
+                                  className={`border-b border-[#111111]/15 dark:border-[#FAFBF1]/15 ${
+                                    isBoarding ? 'bg-[#FFDF00]/35' : ''
+                                  }`}
+                                >
+                                  <td className="py-2.5 pr-3 font-extrabold">{idx + 1}</td>
+                                  <td className="py-2.5 pr-3 font-bold">
+                                    {stop.name}
+                                    {isBoarding && (
+                                      <span className="ml-2 nb-badge bg-[#FFDF00] text-[#111111] text-[9px] px-1.5 py-0">
+                                        MY BOARDING POINT
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 pr-3 font-semibold">
+                                    {stop.morningTime || '—'}
+                                  </td>
+                                  <td className="py-2.5 font-semibold">{stop.eveningTime || '—'}</td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -726,7 +742,7 @@ export const StudentDashboardPage: React.FC = () => {
                 <div>
                   <h1 className="font-display font-extrabold text-2xl">Bus Schedules</h1>
                   <p className="text-xs font-semibold opacity-75">
-                    Morning arrival and evening departure timetables for Kongu Engineering College.
+                    Morning and evening timings for your assigned bus.
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -747,38 +763,46 @@ export const StudentDashboardPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredSchedules.map((sched) => (
-                  <div key={sched._id} className="nb-card-surface p-5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span
-                        className={`nb-badge text-xs px-2.5 py-0.5 text-[#111111] ${
-                          sched.shift === 'morning' ? 'bg-[#A2DCF3]' : 'bg-[#FFA1AD]'
-                        }`}
-                      >
-                        {sched.shift} shift
-                      </span>
-                      <span className="font-display font-extrabold text-base">
-                        {sched.bus?.busNumber}
-                      </span>
+              {!hasAssignedBus ? (
+                <NoBusAssignedNotice />
+              ) : filteredSchedules.length === 0 ? (
+                <div className="nb-card-surface p-6 text-sm font-bold opacity-80">
+                  No active schedules found for your assigned bus.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {filteredSchedules.map((sched) => (
+                    <div key={sched._id} className="nb-card-surface p-5 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`nb-badge text-xs px-2.5 py-0.5 text-[#111111] ${
+                            sched.shift === 'morning' ? 'bg-[#A2DCF3]' : 'bg-[#FFA1AD]'
+                          }`}
+                        >
+                          {sched.shift} shift
+                        </span>
+                        <span className="font-display font-extrabold text-base">
+                          {sched.bus?.busNumber}
+                        </span>
+                      </div>
+                      <div className="font-extrabold text-lg">{sched.route?.routeName}</div>
+                      <div className="text-xs font-bold space-y-1 opacity-90">
+                        <div>
+                          Origin: {sched.route?.origin} → {sched.route?.destination}
+                        </div>
+                        <div>
+                          Departure: <span className="font-extrabold">{sched.departureTime}</span> •
+                          Arrival: <span className="font-extrabold">{sched.arrivalTime}</span>
+                        </div>
+                        <div>
+                          Bus Status:{' '}
+                          <span className="uppercase font-extrabold">{sched.bus?.status}</span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="font-extrabold text-lg">{sched.route?.routeName}</div>
-                    <div className="text-xs font-bold space-y-1 opacity-90">
-                      <div>
-                        Origin: {sched.route?.origin} → {sched.route?.destination}
-                      </div>
-                      <div>
-                        Departure: <span className="font-extrabold">{sched.departureTime}</span> •
-                        Arrival: <span className="font-extrabold">{sched.arrivalTime}</span>
-                      </div>
-                      <div>
-                        Bus Status:{' '}
-                        <span className="uppercase font-extrabold">{sched.bus?.status}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -859,12 +883,10 @@ export const StudentDashboardPage: React.FC = () => {
           {/* TAB 6: PROFILE */}
           {activeTab === 'profile' && <ProfilePanel />}
 
-          {/* TAB: BUS FEE RECEIPT */}
-          {activeTab === 'bus-fees' && <BusFeeReceiptPanel receipts={feeReceipts} />}
-
           {/* TAB 5B: LATE-BUS ATTENDANCE REQUEST */}
           {activeTab === 'attendance' && (
             <div className="space-y-6">
+              {!hasAssignedBus && <NoBusAssignedNotice />}
               {(eligibleIssues.incidents.length > 0 || eligibleIssues.delayedTrips.length > 0) && (
                 <div className="nb-card bg-[#FFDF00] text-[#111111] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -901,8 +923,8 @@ export const StudentDashboardPage: React.FC = () => {
                     Request Late-Bus Attendance
                   </h2>
                   <p className="text-xs font-semibold opacity-75 mb-4">
-                    If your KEC bus had a breakdown/issue or arrived after college reporting time
-                    (08:30 AM), submit a request directly to the KEC Admin module.
+                    If your KEC bus had a breakdown or arrived after college reporting time
+                    (08:30 AM), submit a request to the KEC Transport Office.
                   </p>
 
                   {attendanceErr && (
@@ -918,22 +940,19 @@ export const StudentDashboardPage: React.FC = () => {
 
                   <form onSubmit={handleAttendanceSubmit} className="space-y-3.5">
                     <div>
-                      <label className="block text-xs font-extrabold uppercase mb-1">Bus</label>
-                      <select
-                        required
-                        value={attendanceForm.busId}
-                        onChange={(e) =>
-                          setAttendanceForm({ ...attendanceForm, busId: e.target.value })
+                      <label className="block text-xs font-extrabold uppercase mb-1">
+                        Assigned Bus
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={
+                          assignedBusSnapshot
+                            ? `${assignedBusSnapshot.bus.busNumber} — ${assignedBusSnapshot.route?.routeName || 'Assigned Route'}`
+                            : 'No bus assigned'
                         }
-                        className="nb-input text-sm"
-                      >
-                        <option value="">-- Select Your KEC Bus --</option>
-                        {fleet.map((f) => (
-                          <option key={f.bus._id} value={f.bus._id}>
-                            {f.bus.busNumber} — {f.route?.routeName || 'KEC Route'}
-                          </option>
-                        ))}
-                      </select>
+                        className="nb-input text-sm opacity-90"
+                      />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -1043,7 +1062,7 @@ export const StudentDashboardPage: React.FC = () => {
 
                     <button
                       type="submit"
-                      disabled={submittingAttendance}
+                      disabled={submittingAttendance || !hasAssignedBus}
                       className="nb-btn w-full py-3 text-sm"
                     >
                       {submittingAttendance ? 'Sending to Admin...' : 'Submit Attendance Request to Admin'}

@@ -1,12 +1,9 @@
-import fs from 'fs';
-import path from 'path';
 import http from 'http';
 import request from 'supertest';
 import bcrypt from 'bcrypt';
 import { io as ioClient } from 'socket.io-client';
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import app from '../app.js';
-import { PRIVATE_RECEIPTS_DIR } from '../middleware/upload.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { initSocketServer, getIo } from '../sockets/socketHandler.js';
 import { env } from '../config/env.js';
@@ -24,7 +21,6 @@ import { AttendanceRequest } from '../models/AttendanceRequest.js';
 import { Announcement } from '../models/Announcement.js';
 import { Notification } from '../models/Notification.js';
 import { AuditLog } from '../models/AuditLog.js';
-import { BusFeeReceipt } from '../models/BusFeeReceipt.js';
 import { DriverReplacement } from '../models/DriverReplacement.js';
 import { GpsSession } from '../models/GpsSession.js';
 
@@ -48,6 +44,7 @@ let driverAId;
 let driverBId;
 let driverCId;
 
+let verifyCount = 0;
 const sentEmails = [];
 let shouldFailEmail = false;
 
@@ -66,12 +63,18 @@ beforeAll(async () => {
     Announcement.deleteMany({}),
     Notification.deleteMany({}),
     AuditLog.deleteMany({}),
-    BusFeeReceipt.deleteMany({}),
     DriverReplacement.deleteMany({}),
     GpsSession.deleteMany({}),
   ]);
 
   setEmailTransporterOverride({
+    verify: async () => {
+      verifyCount += 1;
+      if (shouldFailEmail) {
+        throw new Error('Simulated SMTP connection failure');
+      }
+      return true;
+    },
     sendMail: async (mailOptions) => {
       if (shouldFailEmail) {
         throw new Error('Simulated SMTP connection failure');
@@ -251,150 +254,271 @@ beforeAll(async () => {
 
 afterAll(async () => {
   setEmailTransporterOverride(null);
-  const testReceipts = await BusFeeReceipt.find({ 'uploadedReceipt.fileName': { $exists: true } });
-  testReceipts.forEach((r) => {
-    const file = r.uploadedReceipt?.fileName;
-    if (file) {
-      const p = path.resolve(PRIVATE_RECEIPTS_DIR, path.basename(file));
-      if (p.startsWith(PRIVATE_RECEIPTS_DIR) && fs.existsSync(p)) {
-        fs.unlinkSync(p);
-      }
-    }
-  });
   await new Promise((resolve) => server.close(resolve));
   await disconnectDatabase();
 });
 
-describe('Feature 1: Student Bus Fee Receipt Module', () => {
-  let receiptId;
-
-  it('creates pending receipt without fake payments, records partial & full instalments, uploads official PDF, generates receipt, and enforces ownership', async () => {
-    const createRes = await request(baseUrl)
-      .post('/api/bus-fees')
+describe('Removal of Demo GPS Simulator & Demo Data Filtering', () => {
+  it('returns 404 for /api/tracking/simulate-demo and excludes isDemoData buses/routes and isSimulated trips from live tracking', async () => {
+    const simRes = await request(baseUrl)
+      .post('/api/tracking/simulate-demo')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        studentId: student1Id,
-        academicYear: '2026-2027',
-        boardingPoint: 'Gobi Stand',
-        totalBusFee: 18000,
-      });
+      .send({ busId: bus1Id });
+    expect(simRes.status).toBe(404);
 
-    expect(createRes.status).toBe(201);
-    expect(createRes.body.receipt.paymentStatus).toBe('Pending');
-    expect(createRes.body.receipt.amountPaid).toBe(0);
-    expect(createRes.body.receipt.remainingBalance).toBe(18000);
-    receiptId = createRes.body.receipt._id;
+    // Insert isolated demo bus, demo route, and simulated trip -> must be excluded from live fleet snapshot
+    const demoRoute = await Route.create({
+      routeCode: 'KEC-DEMO-R99',
+      routeName: 'Demo Route (Hidden)',
+      origin: 'Demo',
+      isDemoData: true,
+      isActive: true,
+      stops: [],
+    });
+    const demoBus = await Bus.create({
+      busNumber: 'KEC-DEMO-99',
+      registrationNumber: 'TN 33 DEMO 9999',
+      capacity: 40,
+      assignedRoute: demoRoute._id,
+      isActive: true,
+      isDemoData: true,
+    });
+    await Trip.create({
+      bus: demoBus._id,
+      route: demoRoute._id,
+      driver: driverAId,
+      shift: 'morning',
+      status: 'active',
+      isSimulated: true,
+      lastLatitude: 11.2742,
+      lastLongitude: 77.607,
+      lastLocationAt: new Date(),
+    });
 
-    // Partial instalment
-    const pay1 = await request(baseUrl)
-      .post(`/api/bus-fees/${receiptId}/payments`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        amount: 8000,
-        paymentDate: '2026-07-10',
-        paymentMethod: 'UPI',
-        transactionId: 'UPI-1001',
-      });
-    expect(pay1.status).toBe(201);
-    expect(pay1.body.receipt.paymentStatus).toBe('Partially Paid');
-    expect(pay1.body.receipt.amountPaid).toBe(8000);
-    expect(pay1.body.receipt.remainingBalance).toBe(10000);
-
-    // Overpayment blocked
-    const overPay = await request(baseUrl)
-      .post(`/api/bus-fees/${receiptId}/payments`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        amount: 12000,
-        paymentDate: '2026-07-15',
-        paymentMethod: 'Cash',
-      });
-    expect(overPay.status).toBe(400);
-
-    // Remaining instalment -> Paid, history preserved
-    const pay2 = await request(baseUrl)
-      .post(`/api/bus-fees/${receiptId}/payments`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        amount: 10000,
-        paymentDate: '2026-08-01',
-        paymentMethod: 'Bank Transfer',
-        transactionId: 'NEFT-2002',
-      });
-    expect(pay2.status).toBe(201);
-    expect(pay2.body.receipt.paymentStatus).toBe('Paid');
-    expect(pay2.body.receipt.remainingBalance).toBe(0);
-    expect(pay2.body.receipt.payments.length).toBe(2);
-
-    // Reject spoofed file magic bytes
-    const spoofRes = await request(baseUrl)
-      .post(`/api/bus-fees/${receiptId}/upload`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .attach('receiptFile', Buffer.from('not a pdf'), {
-        filename: 'fake.pdf',
-        contentType: 'application/pdf',
-      });
-    expect(spoofRes.status).toBe(400);
-
-    // Upload valid PDF receipt
-    const uploadRes = await request(baseUrl)
-      .post(`/api/bus-fees/${receiptId}/upload`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .attach('receiptFile', Buffer.from('%PDF-1.4\n%KEC Official'), {
-        filename: 'official-kec.pdf',
-        contentType: 'application/pdf',
-      });
-    expect(uploadRes.status).toBe(200);
-    expect(uploadRes.body.receipt.uploadedReceipt.originalName).toBe('official-kec.pdf');
-
-    // Generate receipt
-    const genRes = await request(baseUrl)
-      .post(`/api/bus-fees/${receiptId}/generate`)
+    const liveRes = await request(baseUrl)
+      .get('/api/tracking/live')
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(genRes.status).toBe(200);
-    expect(genRes.body.receipt.isGenerated).toBe(true);
+    expect(liveRes.status).toBe(200);
+    expect(liveRes.body.fleet.some((item) => item.bus.busNumber === 'KEC-DEMO-99')).toBe(false);
+    expect(liveRes.body.fleet.some((item) => item.bus.busNumber === 'KEC-01')).toBe(true);
 
-    // Admin filter by rollNumber, academicYear, status
-    const filterRes = await request(baseUrl)
-      .get('/api/bus-fees?search=22CSR001&academicYear=2026-2027&paymentStatus=Paid')
+    // Cleanup only the temporary test demo docs
+    await Promise.all([
+      Trip.deleteMany({ bus: demoBus._id }),
+      Bus.deleteOne({ _id: demoBus._id }),
+      Route.deleteOne({ _id: demoRoute._id }),
+    ]);
+  });
+});
+
+describe('Removal of Bus Fee Module & Student Bus/Route Access Restrictions', () => {
+  it('confirms bus-fee endpoints are completely removed (404)', async () => {
+    const adminFeeRes = await request(baseUrl)
+      .get('/api/bus-fees')
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(filterRes.status).toBe(200);
-    expect(filterRes.body.receipts.length).toBe(1);
+    expect(adminFeeRes.status).toBe(404);
 
-    // Owner student can view & download PDF & uploaded attachment
-    const myRes = await request(baseUrl)
+    const stuFeeRes = await request(baseUrl)
       .get('/api/bus-fees/my-receipts')
       .set('Authorization', `Bearer ${student1Token}`);
-    expect(myRes.status).toBe(200);
-    expect(myRes.body.receipts.length).toBe(1);
+    expect(stuFeeRes.status).toBe(404);
+  });
 
-    const pdfRes = await request(baseUrl)
-      .get(`/api/bus-fees/${receiptId}/pdf`)
+  it('restricts each student strictly to their assigned bus, route, schedules, attendance, and Socket.IO room, and updates on reassignment', async () => {
+    // Create a second distinct route KEC-R55 & assign Bus 2 to it
+    const route2Res = await request(baseUrl)
+      .post('/api/routes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        routeCode: 'KEC-R55',
+        routeName: 'Erode to KEC',
+        origin: 'Erode',
+        distanceKm: 20,
+        estimatedDurationMin: 35,
+        stops: [
+          { name: 'Erode Bus Stand', order: 0, latitude: 11.341, longitude: 77.7172 },
+          { name: 'KEC Main Gate', order: 1, latitude: 11.2742, longitude: 77.607 },
+        ],
+      });
+    const route2Id = route2Res.body.route._id;
+
+    await request(baseUrl)
+      .put(`/api/buses/${bus2Id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedRoute: route2Id });
+
+    await request(baseUrl)
+      .patch(`/api/students/${student2Id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedBus: bus2Id, assignedRoute: route2Id });
+
+    // Create schedules on both buses
+    await Promise.all([
+      request(baseUrl)
+        .post('/api/schedules')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          route: routeId,
+          bus: bus1Id,
+          driver: driverAId,
+          shift: 'morning',
+          departureTime: '07:20 AM',
+          arrivalTime: '08:20 AM',
+        }),
+      request(baseUrl)
+        .post('/api/schedules')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          route: route2Id,
+          bus: bus2Id,
+          driver: driverCId,
+          shift: 'morning',
+          departureTime: '07:45 AM',
+          arrivalTime: '08:20 AM',
+        }),
+    ]);
+
+    // Student 1 sees ONLY Bus 1 & Route 1
+    const [s1Live, s1Buses, s1Routes, s1Sched] = await Promise.all([
+      request(baseUrl).get('/api/tracking/live').set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl).get('/api/buses').set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl).get('/api/routes').set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl).get('/api/schedules').set('Authorization', `Bearer ${student1Token}`),
+    ]);
+
+    expect(s1Live.body.fleet.length).toBe(1);
+    expect(s1Live.body.fleet[0].bus._id).toBe(bus1Id);
+    expect(s1Buses.body.buses.length).toBe(1);
+    expect(s1Buses.body.buses[0]._id).toBe(bus1Id);
+    expect(s1Routes.body.routes.length).toBe(1);
+    expect(s1Routes.body.routes[0]._id).toBe(routeId);
+    expect(s1Sched.body.schedules.length).toBe(1);
+    expect(s1Sched.body.schedules[0].bus._id).toBe(bus1Id);
+
+    // Student 1 cannot query Bus 2 or Route 2 by URL / query param / attendance
+    const [forbidLive, forbidBus, forbidRoute, forbidSched, forbidAtt] = await Promise.all([
+      request(baseUrl)
+        .get(`/api/tracking/live?busId=${bus2Id}`)
+        .set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl).get(`/api/buses/${bus2Id}`).set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl)
+        .get(`/api/routes/${route2Id}`)
+        .set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl)
+        .get(`/api/schedules?routeId=${route2Id}`)
+        .set('Authorization', `Bearer ${student1Token}`),
+      request(baseUrl)
+        .post('/api/attendance')
+        .set('Authorization', `Bearer ${student1Token}`)
+        .send({
+          busId: bus2Id,
+          attendanceDate: '2026-12-25',
+          shift: 'morning',
+          reasonCategory: 'bus_late',
+          description: 'Attempting attendance for unassigned bus',
+        }),
+    ]);
+
+    expect(forbidLive.status).toBe(403);
+    expect(forbidBus.status).toBe(403);
+    expect(forbidRoute.status).toBe(403);
+    expect(forbidSched.status).toBe(403);
+    expect(forbidAtt.status).toBe(403);
+
+    // Admin still sees all buses & routes
+    const [admBuses, admRoutes] = await Promise.all([
+      request(baseUrl).get('/api/buses').set('Authorization', `Bearer ${adminToken}`),
+      request(baseUrl).get('/api/routes').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(admBuses.body.buses.length).toBe(2);
+    expect(admRoutes.body.routes.length).toBe(2);
+
+    // Unassigned student sees empty lists and cannot submit attendance
+    const regUnassigned = await request(baseUrl).post('/api/auth/register/student').send({
+      name: 'Unassigned Student',
+      rollNumber: '22IT099',
+      department: 'IT',
+      year: 2,
+      email: 'unassigned@kongu.edu',
+      password: 'Password@123',
+    });
+    const unassignedId = regUnassigned.body.user._id;
+    await request(baseUrl)
+      .patch(`/api/students/${unassignedId}/approval`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ approvalStatus: 'approved' });
+    const unLogin = await request(baseUrl)
+      .post('/api/auth/login/student')
+      .send({ identifier: '22IT099', password: 'Password@123' });
+    const unToken = unLogin.body.token;
+
+    const [unLive, unRoutes, unSched, unAtt] = await Promise.all([
+      request(baseUrl).get('/api/tracking/live').set('Authorization', `Bearer ${unToken}`),
+      request(baseUrl).get('/api/routes').set('Authorization', `Bearer ${unToken}`),
+      request(baseUrl).get('/api/schedules').set('Authorization', `Bearer ${unToken}`),
+      request(baseUrl)
+        .post('/api/attendance')
+        .set('Authorization', `Bearer ${unToken}`)
+        .send({
+          attendanceDate: '2026-12-25',
+          shift: 'morning',
+          reasonCategory: 'bus_late',
+          description: 'No bus assigned test',
+        }),
+    ]);
+    expect(unLive.body.fleet.length).toBe(0);
+    expect(unRoutes.body.routes.length).toBe(0);
+    expect(unSched.body.schedules.length).toBe(0);
+    expect(unAtt.status).toBe(400);
+
+    // Socket.IO rejects unauthorized bus subscription for Student 1 & updates rooms on reassignment
+    const s1Socket = ioClient(baseUrl, {
+      auth: { token: student1Token },
+      transports: ['websocket'],
+    });
+    await new Promise((resolve, reject) => {
+      s1Socket.on('connect', resolve);
+      s1Socket.on('connect_error', reject);
+    });
+
+    const subRejected = await new Promise((resolve) => {
+      s1Socket.emit('tracking:subscribe', { busId: bus2Id }, (ack) => resolve(ack));
+    });
+    expect(subRejected.ok).toBe(false);
+
+    const assignmentUpdatePromise = new Promise((resolve) => {
+      s1Socket.once('student:assignment-updated', (payload) => resolve(payload));
+    });
+
+    // Reassign Student 1 temporarily to Bus 2 -> verify Socket.IO push, then restore to Bus 1
+    await request(baseUrl)
+      .patch(`/api/students/${student1Id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedBus: bus2Id, assignedRoute: route2Id });
+
+    const pushed = await assignmentUpdatePromise;
+    expect(pushed.assignedBus).toBe(bus2Id);
+
+    const s1AfterReassign = await request(baseUrl)
+      .get('/api/tracking/live')
       .set('Authorization', `Bearer ${student1Token}`);
-    expect(pdfRes.status).toBe(200);
-    expect(pdfRes.headers['content-type']).toContain('application/pdf');
-    expect(pdfRes.body.subarray(0, 4).toString('ascii')).toBe('%PDF');
+    expect(s1AfterReassign.body.fleet[0].bus._id).toBe(bus2Id);
 
-    const attRes = await request(baseUrl)
-      .get(`/api/bus-fees/${receiptId}/uploaded`)
-      .set('Authorization', `Bearer ${student1Token}`);
-    expect(attRes.status).toBe(200);
+    // Restore Student 1 back to Bus 1 / Route 1 for subsequent tests
+    await request(baseUrl)
+      .patch(`/api/students/${student1Id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedBus: bus1Id, assignedRoute: routeId });
+    await request(baseUrl)
+      .put(`/api/buses/${bus2Id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedRoute: routeId });
+    await request(baseUrl)
+      .patch(`/api/students/${student2Id}/assign`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedBus: bus2Id, assignedRoute: routeId });
 
-    // Different student blocked on direct receipt URLs
-    const forbidView = await request(baseUrl)
-      .get(`/api/bus-fees/${receiptId}`)
-      .set('Authorization', `Bearer ${student2Token}`);
-    expect(forbidView.status).toBe(403);
-
-    const forbidPdf = await request(baseUrl)
-      .get(`/api/bus-fees/${receiptId}/pdf`)
-      .set('Authorization', `Bearer ${student2Token}`);
-    expect(forbidPdf.status).toBe(403);
-
-    const forbidUploadView = await request(baseUrl)
-      .get(`/api/bus-fees/${receiptId}/uploaded`)
-      .set('Authorization', `Bearer ${student2Token}`);
-    expect(forbidUploadView.status).toBe(403);
+    s1Socket.disconnect();
   });
 });
 
@@ -851,7 +975,12 @@ describe('Feature 5: Forgot Password — Email Reset Token (Stubbed SMTP Transpo
         'If an account exists with this email address, password reset instructions will be sent to your registered email.'
       );
       expect(sentEmails.length).toBe(1);
+      expect(verifyCount).toBeGreaterThan(0);
       expect(sentEmails[0].subject).toBe('KEC CampusBus – Password Reset Request');
+      expect(sentEmails[0].text).toContain('Kongu Engineering College');
+      expect(sentEmails[0].text).toContain('Transport Management System');
+      expect(sentEmails[0].html).toContain('Reset My Password');
+      expect(sentEmails[0].html).toContain('#FFDF00');
 
       const token1Match = sentEmails[0].text.match(/token is:\n\n([a-f0-9]+)\n/i);
       expect(token1Match).toBeTruthy();
@@ -894,6 +1023,20 @@ describe('Feature 5: Forgot Password — Email Reset Token (Stubbed SMTP Transpo
         .send({ token: secondToken, newPassword: 'NewPass@999' });
       expect(resetOk.status).toBe(200);
       expect(resetOk.body.role).toBe(entry.role);
+      expect(resetOk.body.message).toBe(
+        'Password reset successfully. Please login with your new password.'
+      );
+
+      // Old password no longer works
+      const oldPwdPayload =
+        entry.role === 'admin'
+          ? { email: entry.identifier, password: 'AdminFeat@123' }
+          : {
+              identifier: entry.identifier,
+              password: entry.role === 'student' ? 'Password@123' : 'Driver@123',
+            };
+      const oldPwdLogin = await request(baseUrl).post(entry.loginPath).send(oldPwdPayload);
+      expect(oldPwdLogin.status).toBe(401);
 
       // Reuse rejected
       const reuseRes = await request(baseUrl)
@@ -951,5 +1094,90 @@ describe('Feature 5: Forgot Password — Email Reset Token (Stubbed SMTP Transpo
     );
     expect(afterFailUser.resetTokenHash).toBeUndefined();
     shouldFailEmail = false;
+  });
+});
+
+describe('Remember Password, Persistent HttpOnly Cookie & Explicit Logout Revocation', () => {
+  it('handles rememberMe=false (no persistent cookie), rememberMe=true (HttpOnly cookie + CSRF guard), clear-session, and full server-side revocation on logout', async () => {
+    // Case 1: rememberMe = false -> clears cookie and does not set persistent kec_session
+    const tempLogin = await request(baseUrl)
+      .post('/api/auth/login/student')
+      .send({ identifier: '22CSR001', password: 'NewPass@999', rememberMe: false });
+    expect(tempLogin.status).toBe(200);
+    const tempCookies = tempLogin.headers['set-cookie'] || [];
+    expect(tempCookies.some((c) => c.startsWith('kec_session=kec') && c.includes('Max-Age'))).toBe(false);
+
+    // Explicit logout revokes temporary token immediately
+    const tempLogout = await request(baseUrl)
+      .post('/api/auth/logout')
+      .set('Authorization', `Bearer ${tempLogin.body.token}`);
+    expect(tempLogout.status).toBe(200);
+
+    const afterTempLogout = await request(baseUrl)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${tempLogin.body.token}`);
+    expect(afterTempLogout.status).toBe(401);
+
+    // Case 2: rememberMe = true -> sets HttpOnly SameSite=Lax persistent cookie
+    const persistLogin = await request(baseUrl)
+      .post('/api/auth/login/student')
+      .send({ identifier: '22CSR001', password: 'NewPass@999', rememberMe: true });
+    expect(persistLogin.status).toBe(200);
+    const setCookies = persistLogin.headers['set-cookie'] || [];
+    const sessionCookie = setCookies.find((c) => c.startsWith('kec_session='));
+    expect(sessionCookie).toBeTruthy();
+    expect(sessionCookie).toContain('HttpOnly');
+    expect(sessionCookie).toContain('SameSite=Lax');
+
+    const cookiePair = sessionCookie.split(';')[0];
+
+    // Cookie-only /me succeeds
+    const cookieMe = await request(baseUrl)
+      .get('/api/auth/me')
+      .set('Cookie', [cookiePair]);
+    expect(cookieMe.status).toBe(200);
+    expect(cookieMe.body.user.rollNumber).toBe('22CSR001');
+
+    // Cross-origin cookie state-changing request blocked (CSRF protection)
+    const csrfBlocked = await request(baseUrl)
+      .post('/api/auth/logout')
+      .set('Cookie', [cookiePair])
+      .set('Origin', 'https://evil.example.com');
+    expect(csrfBlocked.status).toBe(403);
+
+    // Explicit logout revokes tokenVersion and clears cookie
+    const persistLogout = await request(baseUrl)
+      .post('/api/auth/logout')
+      .set('Authorization', `Bearer ${persistLogin.body.token}`)
+      .set('Cookie', [cookiePair]);
+    expect(persistLogout.status).toBe(200);
+
+    const afterLogoutCookie = await request(baseUrl)
+      .get('/api/auth/me')
+      .set('Cookie', [cookiePair]);
+    expect(afterLogoutCookie.status).toBe(401);
+
+    const afterLogoutBearer = await request(baseUrl)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${persistLogin.body.token}`);
+    expect(afterLogoutBearer.status).toBe(401);
+
+    // Case 3: Forget saved login (/api/auth/clear-session) revokes & clears cookie
+    const loginAgain = await request(baseUrl)
+      .post('/api/auth/login/student')
+      .send({ identifier: '22CSR001', password: 'NewPass@999', rememberMe: true });
+    const cookieAgain = (loginAgain.headers['set-cookie'] || [])
+      .find((c) => c.startsWith('kec_session='))
+      .split(';')[0];
+
+    const clearRes = await request(baseUrl)
+      .post('/api/auth/clear-session')
+      .set('Cookie', [cookieAgain]);
+    expect(clearRes.status).toBe(200);
+
+    const afterClear = await request(baseUrl)
+      .get('/api/auth/me')
+      .set('Cookie', [cookieAgain]);
+    expect(afterClear.status).toBe(401);
   });
 });

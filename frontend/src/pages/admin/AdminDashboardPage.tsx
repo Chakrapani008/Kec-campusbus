@@ -11,7 +11,6 @@ import {
   FileBarChart2,
   User,
   ClipboardCheck,
-  Receipt,
   RefreshCw,
 } from 'lucide-react';
 import { DashboardLayout, NavTab } from '../../layouts/DashboardLayout';
@@ -29,7 +28,6 @@ import {
   AdminReportsPanel,
   AdminAttendancePanel,
 } from './AdminPeopleAndOps';
-import { AdminBusFeesPanel } from './AdminBusFeesPanel';
 import {
   AdminReplacementsPanel,
   ReplaceDriverModal,
@@ -177,7 +175,6 @@ export const AdminDashboardPage: React.FC = () => {
               lastSpeedKmh: payload.speed,
               lastAccuracyMeters: payload.accuracy,
               lastLocationAt: payload.timestamp,
-              isSimulated: payload.isSimulated,
             },
             progress: payload.progress || item.progress,
             eta: payload.eta || item.eta,
@@ -256,7 +253,6 @@ export const AdminDashboardPage: React.FC = () => {
       icon: <GraduationCap className="w-4 h-4" />,
       badgeCount: overview?.pendingStudents || 0,
     },
-    { id: 'bus-fees', label: 'Bus Fee Management', icon: <Receipt className="w-4 h-4" /> },
     { id: 'schedules', label: 'Schedules & Trips', icon: <CalendarClock className="w-4 h-4" /> },
     {
       id: 'incidents',
@@ -310,9 +306,6 @@ export const AdminDashboardPage: React.FC = () => {
                   <h1 className="font-display font-extrabold text-2xl sm:text-3xl">
                     Kongu Engineering CampusBus Admin
                   </h1>
-                  <p className="text-xs font-bold mt-1">
-                    All metrics below are computed live from MongoDB.
-                  </p>
                 </div>
                 <button
                   type="button"
@@ -412,7 +405,7 @@ export const AdminDashboardPage: React.FC = () => {
           )}
 
           {activeTab === 'fleet' && (
-            <AdminLiveFleetPanel fleet={fleet} onRefresh={loadAll} setNotice={setNotice} />
+            <AdminLiveFleetPanel fleet={fleet} onRefresh={loadAll} />
           )}
           {activeTab === 'buses' && (
             <AdminBusManagementPanel
@@ -465,9 +458,6 @@ export const AdminDashboardPage: React.FC = () => {
               onRefresh={loadAll}
               setNotice={setNotice}
             />
-          )}
-          {activeTab === 'bus-fees' && (
-            <AdminBusFeesPanel students={students} setNotice={setNotice} />
           )}
           {activeTab === 'schedules' && (
             <AdminScheduleAndTripPanel

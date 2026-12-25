@@ -4,12 +4,23 @@ import { Route } from '../models/Route.js';
 import { Trip } from '../models/Trip.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { recordAudit } from '../services/auditService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 
 export const listBuses = asyncHandler(async (req, res) => {
-  const filter = {};
+  const filter = { isDemoData: { $ne: true } };
   if (req.query.activeOnly === 'true') {
     filter.isActive = true;
   }
+
+  if (req.user.role === 'student') {
+    const { assignedBusId } = await resolveStudentAssignment(req.user);
+    if (!assignedBusId) {
+      return res.json({ success: true, buses: [] });
+    }
+    filter._id = assignedBusId;
+    filter.isActive = true;
+  }
+
   const buses = await Bus.find(filter)
     .populate('assignedDriver', 'name driverId email phone isActive')
     .populate('assignedRoute', 'routeCode routeName origin destination')
@@ -19,6 +30,13 @@ export const listBuses = asyncHandler(async (req, res) => {
 });
 
 export const getBusById = asyncHandler(async (req, res) => {
+  if (req.user.role === 'student') {
+    const { assignedBusId } = await resolveStudentAssignment(req.user);
+    if (!assignedBusId || String(req.params.id) !== assignedBusId) {
+      throw new AppError('Access denied. You can only view your assigned bus.', 403);
+    }
+  }
+
   const bus = await Bus.findById(req.params.id)
     .populate('assignedDriver', 'name driverId email phone')
     .populate('assignedRoute');

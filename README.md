@@ -8,9 +8,9 @@ A full-stack **MERN** campus bus tracking and transport management platform buil
 
 - **Role Selection Homepage (`/`):** Neo-Brutalist three-card portal (`Student`, `Driver`, `Admin`), original cartoon SVG illustrations, tilted labels, and persistent Light/Dark mode toggle.
 - **Three Exclusive Roles:**
-  - **Student:** Self-registration (pending admin approval), roll-number/email login, assigned bus overview, **Driver Details** card with `tel:` call button, **Bus Fee Receipt** viewer/PDF download/print, live Leaflet bus tracking, route & stop timelines, morning/evening schedules, announcements, read/unread notifications, late-bus attendance requests, and password management.
+  - **Student:** Self-registration (pending admin approval), roll-number/email login, assigned bus overview, **Driver Details** card with `tel:` call button, live Leaflet bus tracking (restricted strictly to the student's assigned bus & route), assigned route & stop timeline, morning/evening schedules, announcements, read/unread notifications, late-bus attendance requests, and password management.
   - **Driver:** Admin-provisioned account, mobile-first trip start/end controls, **Temporary Replacement** assignment support, real-time `navigator.geolocation.watchPosition()` GPS sharing (with confirmed GPS stop & session tracking), stop arrival confirmation, trip condition updates, and emergency incident reporting.
-  - **Admin:** Live fleet map across all KEC buses, **Recent Bus Activity** live GPS session table (IST 12h), **Bus Fee Management** (instalments, uploads, PDF generation), **Temporary Driver Replacements** & mid-trip handovers, **Safe Driver Deletion** (`deletedAt` logical delete + session revocation), bus CRUD & assignments, route & ordered stop builder, driver onboarding & trip history, student approval & bus assignment, schedule/trip management, emergency incident resolution, announcements, and CSV report exports.
+  - **Admin:** Live fleet map across all KEC buses, **Recent Bus Activity** live GPS session table (IST 12h), **Temporary Driver Replacements** & mid-trip handovers, **Safe Driver Deletion** (`deletedAt` logical delete + session revocation), bus CRUD & assignments, route & ordered stop builder, driver onboarding & trip history, student approval & bus assignment, schedule/trip management, emergency incident resolution, announcements, and CSV report exports.
 - **Demonstration Data Notice:** Sample routes (*Gobichettipalayam, Erode, Bhavani, Tiruppur, Perundurai → KEC*) and demo buses (`KEC-DEMO-01` to `KEC-DEMO-05`) are flagged `isDemoData: true` and can be replaced with official KEC transport records in the Admin dashboard.
 
 ---
@@ -105,9 +105,6 @@ npm run build
 ## Six Feature Updates — Architecture, Collections, SMTP & Migration Notes
 
 ### 1. New & Updated MongoDB Collections and Indexes
-- **`busFeeReceipts`** (`backend/models/BusFeeReceipt.js`):
-  - Stores verified payment instalments (`payments`), uploaded official receipt metadata (`uploadedReceipt`), computed `amountPaid`, `remainingBalance`, and `paymentStatus` (`Paid`, `Partially Paid`, `Pending`).
-  - Indexes: `{ receiptNumber: 1 }` (unique), `{ student: 1, academicYear: 1 }`, `{ academicYear: 1, paymentStatus: 1 }`, `{ rollNumber: 1, academicYear: 1 }`.
 - **`driverReplacements`** (`backend/models/DriverReplacement.js`):
   - Stores temporary driver assignments by IST (`Asia/Kolkata`) date range (`startDate`, `endDate`) and `shift` (`morning`, `evening`, `full_day`) with statuses `Scheduled`, `Active`, `Completed`, `Cancelled`.
   - Indexes: `{ busId: 1, startDate: 1, endDate: 1, shift: 1, status: 1 }`, `{ replacementDriverId: 1, startDate: 1, endDate: 1, shift: 1, status: 1 }`.
@@ -117,22 +114,23 @@ npm run build
 - **Existing Collection Updates (Non-Destructive):**
   - `users`: `profilePhotoUrl`, `boardingPoint`, `tokenVersion` (default `0`), `deletedAt` (default `null`, indexed).
   - `buses`: `requiresDriverAssignment` (default `false`, indexed).
-  - `trips`: `replacement`, `handovers` array.
+  - `trips`: `replacement`, `handovers` array, `stopVisits` array.
 
 ### 2. Non-Destructive Migration Steps
 - No destructive migration or re-seeding is required for existing production databases.
 - Existing `User` documents without `tokenVersion` or `deletedAt` behave as `tokenVersion: 0` and `deletedAt: null`.
 - Existing `Bus` documents default to `requiresDriverAssignment: false`.
 - Mongoose automatically builds the new collection indexes on startup (`connectDatabase()`).
-- Private uploaded fee receipts are stored outside static web roots in `backend/uploads/fee-receipts/` and served only after JWT + role/ownership verification.
+- Historical payment records/files in MongoDB (if any exist from earlier versions) are preserved intact.
 
 ### 3. SMTP Email Configuration (Forgot Password)
 Add these variables to `backend/.env` (see `backend/.env.example`):
 ```env
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
+SMTP_SECURE=false
 SMTP_USER=your-email@gmail.com
-SMTP_PASS=your-app-password
+SMTP_PASS=your-google-app-password
 EMAIL_FROM=your-email@gmail.com
 FRONTEND_URL=http://localhost:5173
 ```
@@ -141,7 +139,6 @@ FRONTEND_URL=http://localhost:5173
 
 ### 4. Windows PowerShell Commands to Run & Test
 ```powershell
-# Backend dependencies (multer, nodemailer, pdfkit already listed in package.json)
 cd E:\kec-campusbus\backend
 npm install
 npm test

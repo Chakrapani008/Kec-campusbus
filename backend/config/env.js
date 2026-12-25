@@ -12,7 +12,8 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/kec_campusbus',
   jwtSecret: process.env.JWT_SECRET || 'kec_campusbus_dev_secret_only_override_in_env',
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
+  persistentSessionDays: Math.max(1, Number(process.env.PERSISTENT_SESSION_DAYS) || 30),
   clientOrigins: (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
     .split(',')
     .map((o) => o.trim())
@@ -26,11 +27,36 @@ export const env = {
   smtp: {
     host: (process.env.SMTP_HOST || '').trim(),
     port: Number(process.env.SMTP_PORT) || 587,
+    secure: process.env.SMTP_SECURE
+      ? process.env.SMTP_SECURE.trim().toLowerCase() === 'true'
+      : Number(process.env.SMTP_PORT) === 465,
     user: (process.env.SMTP_USER || '').trim(),
     pass: process.env.SMTP_PASS || '',
     from: (process.env.EMAIL_FROM || process.env.SMTP_USER || '').trim(),
   },
 };
+
+export function validateStartupEnvironment() {
+  const warnings = [];
+  if (
+    env.nodeEnv === 'production' &&
+    env.jwtSecret === 'kec_campusbus_dev_secret_only_override_in_env'
+  ) {
+    warnings.push('JWT_SECRET is using the default development fallback in production.');
+  }
+  if (!env.smtp.host || !env.smtp.user || !env.smtp.pass) {
+    warnings.push(
+      'SMTP email credentials (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured; password reset emails cannot be delivered until configured.'
+    );
+  }
+  if (env.smtp.port === 465 && !env.smtp.secure) {
+    warnings.push('SMTP_PORT is 465 but SMTP_SECURE is false; SSL/TLS typically requires SMTP_SECURE=true.');
+  }
+  if (env.smtp.port === 587 && env.smtp.secure) {
+    warnings.push('SMTP_PORT is 587 but SMTP_SECURE is true; STARTTLS requires SMTP_SECURE=false.');
+  }
+  return warnings;
+}
 
 const MOBILE_APP_ORIGINS = new Set([
   'capacitor://localhost',

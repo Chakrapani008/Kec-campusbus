@@ -94,7 +94,7 @@ export const StudentRegisterPage: React.FC = () => {
           <input
             type="text"
             required
-            placeholder="e.g. Arjun Krishnan"
+            placeholder="Enter your full name"
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             className="nb-input"
@@ -107,7 +107,7 @@ export const StudentRegisterPage: React.FC = () => {
             <input
               type="text"
               required
-              placeholder="e.g. 22CSR015"
+              placeholder="Enter roll number"
               value={form.rollNumber}
               onChange={(e) => setForm({ ...form, rollNumber: e.target.value })}
               className="nb-input"
@@ -149,7 +149,7 @@ export const StudentRegisterPage: React.FC = () => {
           <input
             type="email"
             required
-            placeholder="e.g. arjun.22csr015@kongu.edu"
+            placeholder="name@kongu.edu"
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
             className="nb-input"

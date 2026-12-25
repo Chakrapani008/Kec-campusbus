@@ -2,7 +2,9 @@ import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { env, corsOriginDelegate } from '../config/env.js';
 import { User } from '../models/User.js';
+import { parseCookies, SESSION_COOKIE_NAME } from '../middleware/auth.js';
 import { sweepStaleGpsSessions } from '../services/gpsSessionService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 
 let ioInstance = null;
 let staleSweepTimer = null;
@@ -20,14 +22,17 @@ export function initSocketServer(httpServer) {
     },
   });
 
-  // Authenticate every Socket.IO connection via JWT
+  // Authenticate every Socket.IO connection via JWT or HttpOnly session cookie
   ioInstance.use(async (socket, next) => {
     try {
+      const cookies = parseCookies(socket.handshake.headers?.cookie);
       const token =
         socket.handshake.auth?.token ||
         (socket.handshake.headers?.authorization?.startsWith('Bearer ')
           ? socket.handshake.headers.authorization.slice(7).trim()
-          : null);
+          : null) ||
+        cookies[SESSION_COOKIE_NAME] ||
+        null;
 
       if (!token) {
         return next(new Error('Unauthorized: missing authentication token'));
@@ -75,29 +80,64 @@ export function initSocketServer(httpServer) {
     }
   });
 
-  ioInstance.on('connection', (socket) => {
+  ioInstance.on('connection', async (socket) => {
     const user = socket.user;
     socket.join(`user:${user._id}`);
     socket.join(`role:${user.role}`);
 
-    if (user.assignedBus) {
-      socket.join(`bus:${user.assignedBus}`);
-    }
-    if (user.assignedRoute) {
-      socket.join(`route:${user.assignedRoute}`);
+    if (user.role === 'student') {
+      const { assignedBusId, assignedRouteId } = await resolveStudentAssignment(user);
+      if (assignedBusId) socket.join(`bus:${assignedBusId}`);
+      if (assignedRouteId) socket.join(`route:${assignedRouteId}`);
+    } else {
+      if (user.assignedBus) socket.join(`bus:${user.assignedBus}`);
+      if (user.assignedRoute) socket.join(`route:${user.assignedRoute}`);
     }
 
-    // Students and admins can subscribe to view a specific KEC bus/route room
-    socket.on('tracking:subscribe', ({ busId, routeId } = {}) => {
+    // Admins can subscribe to any bus/route; students are strictly locked to their assigned bus/route
+    socket.on('tracking:subscribe', async ({ busId, routeId } = {}, ack) => {
       if (user.role === 'driver') {
-        // Drivers only subscribe to their own assigned bus/route
+        if (typeof ack === 'function') ack({ ok: false, message: 'Drivers cannot subscribe to other buses.' });
         return;
       }
+
+      if (user.role === 'student') {
+        const { assignedBusId, assignedRouteId } = await resolveStudentAssignment(user._id, {
+          reloadFromDb: true,
+        });
+        if (busId && (!assignedBusId || String(busId) !== assignedBusId)) {
+          socket.emit('tracking:error', {
+            message: 'Access denied: you can only subscribe to your assigned bus.',
+          });
+          if (typeof ack === 'function') ack({ ok: false, message: 'Access denied: unauthorized bus.' });
+          return;
+        }
+        if (routeId && (!assignedRouteId || String(routeId) !== assignedRouteId)) {
+          socket.emit('tracking:error', {
+            message: 'Access denied: you can only subscribe to your assigned route.',
+          });
+          if (typeof ack === 'function') ack({ ok: false, message: 'Access denied: unauthorized route.' });
+          return;
+        }
+        if (assignedBusId && (!busId || String(busId) === assignedBusId)) {
+          socket.join(`bus:${assignedBusId}`);
+        }
+        if (assignedRouteId && (!routeId || String(routeId) === assignedRouteId)) {
+          socket.join(`route:${assignedRouteId}`);
+        }
+        if (typeof ack === 'function') ack({ ok: true });
+        return;
+      }
+
       if (busId) socket.join(`bus:${busId}`);
       if (routeId) socket.join(`route:${routeId}`);
+      if (typeof ack === 'function') ack({ ok: true });
     });
 
     socket.on('tracking:unsubscribe', ({ busId, routeId } = {}) => {
+      if (user.role === 'student') {
+        return;
+      }
       if (busId && String(user.assignedBus) !== String(busId)) {
         socket.leave(`bus:${busId}`);
       }

@@ -1,31 +1,78 @@
 import jwt from 'jsonwebtoken';
-import { env } from '../config/env.js';
+import { env, isOriginAllowed } from '../config/env.js';
 import { User } from '../models/User.js';
 import { AppError, asyncHandler } from './errorHandler.js';
 
-export function signToken(user) {
+export const SESSION_COOKIE_NAME = 'kec_session';
+
+export function parseCookies(cookieHeader = '') {
+  const cookies = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+  cookieHeader.split(';').forEach((pair) => {
+    const idx = pair.indexOf('=');
+    if (idx <= 0) return;
+    const key = pair.slice(0, idx).trim();
+    const val = pair.slice(idx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  });
+  return cookies;
+}
+
+export function extractAuthTokenFromRequest(req) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return { token: authHeader.slice(7).trim(), source: 'header' };
+  }
+  const cookies = req.cookies || parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME] || cookies.kec_token || null;
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+  return { token: null, source: null };
+}
+
+export function signToken(user, { rememberMe = false } = {}) {
+  const expiresIn = rememberMe ? `${env.persistentSessionDays}d` : env.jwtExpiresIn;
   return jwt.sign(
     {
       sub: user._id.toString(),
       role: user.role,
       tv: user.tokenVersion ?? 0,
+      rm: Boolean(rememberMe),
     },
     env.jwtSecret,
-    { expiresIn: env.jwtExpiresIn }
+    { expiresIn }
   );
 }
 
-export const protect = asyncHandler(async (req, _res, next) => {
-  let token = null;
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.slice(7).trim();
-  } else if (req.cookies?.kec_token) {
-    token = req.cookies.kec_token;
-  }
+export const protect = asyncHandler(async (req, res, next) => {
+  const { token, source } = extractAuthTokenFromRequest(req);
 
   if (!token) {
     throw new AppError('Authentication required. Please log in.', 401);
+  }
+
+  // CSRF defense for cookie-authenticated state-changing requests
+  if (source === 'cookie' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const originHeader = req.headers.origin;
+    if (originHeader && !isOriginAllowed(originHeader)) {
+      throw new AppError('Cross-origin request blocked.', 403);
+    }
+    if (!originHeader && req.headers.referer) {
+      try {
+        const refOrigin = new URL(req.headers.referer).origin;
+        if (!isOriginAllowed(refOrigin)) {
+          throw new AppError('Cross-origin referer blocked.', 403);
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        throw new AppError('Invalid request referer.', 403);
+      }
+    }
   }
 
   const decoded = jwt.verify(token, env.jwtSecret);
@@ -51,6 +98,7 @@ export const protect = asyncHandler(async (req, _res, next) => {
     );
   }
 
+  res.setHeader('Cache-Control', 'no-store');
   req.user = user;
   next();
 });

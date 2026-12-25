@@ -6,6 +6,7 @@ import { User } from '../models/User.js';
 import { Notification } from '../models/Notification.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { recordAudit } from '../services/auditService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 import { emitToAuthorizedRooms } from '../sockets/socketHandler.js';
 
 function getTodayDateString() {
@@ -14,7 +15,11 @@ function getTodayDateString() {
 
 export const listAttendanceRequests = asyncHandler(async (req, res) => {
   if (req.user.role === 'student') {
-    const busId = req.user.assignedBus?._id || req.user.assignedBus || null;
+    const { assignedBusId } = await resolveStudentAssignment(req.user);
+    if (req.query.busId && (!assignedBusId || String(req.query.busId) !== assignedBusId)) {
+      throw new AppError('Access denied. You can only view attendance data for your assigned bus.', 403);
+    }
+    const busId = assignedBusId;
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
@@ -92,17 +97,23 @@ export const createAttendanceRequest = asyncHandler(async (req, res) => {
     incidentId,
   } = req.validated;
 
-  const targetBusId = busId || req.user.assignedBus?._id || req.user.assignedBus;
-  if (!targetBusId) {
+  const { assignedBusId, assignedRouteId } = await resolveStudentAssignment(req.user);
+  if (!assignedBusId) {
     throw new AppError(
-      'No bus selected or assigned to your account. Please select your KEC bus.',
+      'No bus has been assigned to you yet. Please contact the KEC Transport Department.',
       400
     );
   }
+  if (busId && String(busId) !== assignedBusId) {
+    throw new AppError(
+      'Access denied. You can only submit attendance requests for your assigned bus.',
+      403
+    );
+  }
 
-  const bus = await Bus.findById(targetBusId);
+  const bus = await Bus.findById(assignedBusId);
   if (!bus) {
-    throw new AppError('Selected bus not found.', 404);
+    throw new AppError('Assigned bus not found.', 404);
   }
 
   const dateStr = attendanceDate || getTodayDateString();
@@ -142,7 +153,7 @@ export const createAttendanceRequest = asyncHandler(async (req, res) => {
   const requestDoc = await AttendanceRequest.create({
     student: req.user._id,
     bus: bus._id,
-    route: req.user.assignedRoute?._id || req.user.assignedRoute || bus.assignedRoute || null,
+    route: assignedRouteId || bus.assignedRoute || null,
     trip: linkedTrip?._id || null,
     incident: linkedIncident?._id || null,
     attendanceDate: dateStr,

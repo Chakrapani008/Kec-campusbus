@@ -15,7 +15,7 @@ import { emitToAuthorizedRooms, getIo } from '../sockets/socketHandler.js';
 import { getCurrentIstShift, toIstDateString } from '../utils/timeUtils.js';
 
 export const listTrips = asyncHandler(async (req, res) => {
-  const filter = {};
+  const filter = { isSimulated: { $ne: true } };
   if (req.query.status) filter.status = req.query.status;
   if (req.query.busId) filter.bus = req.query.busId;
   if (req.user.role === 'driver') {
@@ -186,7 +186,6 @@ export const startTrip = asyncHandler(async (req, res) => {
 
   emitToAuthorizedRooms({
     busId: bus._id,
-    routeId,
     event: 'trip:started',
     payload: { trip: populated },
   });
@@ -246,7 +245,6 @@ export const confirmStopArrival = asyncHandler(async (req, res) => {
 
   emitToAuthorizedRooms({
     busId: trip.bus,
-    routeId: trip.route?._id,
     event: 'trip:updated',
     payload: { trip: populated },
   });
@@ -293,7 +291,6 @@ export const updateTripStatus = asyncHandler(async (req, res) => {
 
   emitToAuthorizedRooms({
     busId: trip.bus,
-    routeId: trip.route,
     event: 'trip:updated',
     payload: { trip: populated },
   });
@@ -390,7 +387,6 @@ export const handoverTrip = asyncHandler(async (req, res) => {
 
   emitToAuthorizedRooms({
     busId: trip.bus?._id || trip.bus,
-    routeId: trip.route?._id || trip.route,
     event: 'trip:updated',
     payload: { trip: populated },
   });
@@ -442,7 +438,6 @@ export const endTrip = asyncHandler(async (req, res) => {
 
   emitToAuthorizedRooms({
     busId: trip.bus,
-    routeId: trip.route,
     event: 'trip:ended',
     payload: { trip: populated },
   });

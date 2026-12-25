@@ -13,6 +13,7 @@ export const loginSchema = z.object({
   identifier: z.string().trim().min(1).optional(),
   email: z.string().trim().min(1).optional(),
   password: z.string().min(1),
+  rememberMe: z.boolean().optional().default(false),
 });
 
 export const changePasswordSchema = z.object({
@@ -148,7 +149,6 @@ export const gpsUpdateSchema = z.object({
   accuracy: z.coerce.number().min(0).nullable().optional(),
   speed: z.coerce.number().min(0).nullable().optional(),
   heading: z.coerce.number().min(0).max(360).nullable().optional(),
-  isSimulated: z.boolean().optional(),
   sessionId: z.string().trim().max(120).optional(),
 });
 
@@ -176,49 +176,6 @@ export const createReplacementSchema = z.object({
 });
 
 export const updateReplacementSchema = createReplacementSchema.partial();
-
-export const createFeeReceiptSchema = z.object({
-  studentId: z.string().min(1),
-  academicYear: z.string().trim().min(4).max(20),
-  boardingPoint: z.string().trim().max(140).optional().default(''),
-  totalBusFee: z.coerce.number().min(0),
-  receiptNumber: z.string().trim().max(60).optional(),
-  notes: z.string().trim().max(400).optional().default(''),
-  initialPayment: z
-    .object({
-      amount: z.coerce.number().positive(),
-      paymentDate: z.string().min(1),
-      paymentMethod: z.enum(['Cash', 'UPI', 'Bank Transfer', 'DD', 'Card', 'Challan', 'Other']),
-      transactionId: z.string().trim().max(120).optional().default(''),
-      remarks: z.string().trim().max(300).optional().default(''),
-      verified: z.boolean().optional().default(true),
-    })
-    .optional(),
-});
-
-export const updateFeeReceiptSchema = z.object({
-  academicYear: z.string().trim().min(4).max(20).optional(),
-  boardingPoint: z.string().trim().max(140).optional(),
-  totalBusFee: z.coerce.number().min(0).optional(),
-  busId: z.string().nullable().optional(),
-  routeId: z.string().nullable().optional(),
-  notes: z.string().trim().max(400).optional(),
-});
-
-export const addFeePaymentSchema = z.object({
-  amount: z.coerce.number().positive(),
-  paymentDate: z.string().min(1),
-  paymentMethod: z.enum(['Cash', 'UPI', 'Bank Transfer', 'DD', 'Card', 'Challan', 'Other']),
-  transactionId: z.string().trim().max(120).optional().default(''),
-  receiptReference: z.string().trim().max(60).optional().default(''),
-  remarks: z.string().trim().max(300).optional().default(''),
-  verified: z.boolean().optional().default(true),
-});
-
-export const simulateDemoSchema = z.object({
-  busId: z.string().min(1),
-  stopIndex: z.coerce.number().int().min(0).optional(),
-});
 
 export const createIncidentSchema = z.object({
   type: z.enum([

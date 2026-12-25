@@ -18,7 +18,6 @@ import incidentRoutes from './routes/incidentRoutes.js';
 import announcementRoutes from './routes/announcementRoutes.js';
 import attendanceRoutes from './routes/attendanceRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
-import busFeeRoutes from './routes/busFeeRoutes.js';
 import replacementRoutes from './routes/replacementRoutes.js';
 
 const app = express();
@@ -61,7 +60,6 @@ app.use('/api/incidents', incidentRoutes);
 app.use('/api/announcements', announcementRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/admin', reportRoutes);
-app.use('/api/bus-fees', busFeeRoutes);
 app.use('/api/replacements', replacementRoutes);
 
 app.use(notFoundHandler);

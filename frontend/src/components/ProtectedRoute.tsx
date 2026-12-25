@@ -1,5 +1,5 @@
-import React from 'react';
-import { Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
 
@@ -7,7 +7,25 @@ export const ProtectedRoute: React.FC<{
   allowedRoles: UserRole[];
   children: React.ReactNode;
 }> = ({ allowedRoles, children }) => {
-  const { user, loading } = useAuth();
+  const { user, loading, refreshUser } = useAuth();
+  const navigate = useNavigate();
+
+  // Guard against browser bfcache restoring a protected page after explicit logout
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        refreshUser().then(() => {
+          const hasToken =
+            localStorage.getItem('kec_token') || sessionStorage.getItem('kec_token');
+          if (!hasToken) {
+            navigate(`/login/${allowedRoles[0]}`, { replace: true });
+          }
+        });
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, [allowedRoles, navigate, refreshUser]);
 
   if (loading) {
     return (

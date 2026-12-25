@@ -24,13 +24,13 @@ export const getAdminOverview = asyncHandler(async (_req, res) => {
     recentBusActivity,
     fleetSnapshot,
   ] = await Promise.all([
-    Bus.find({ isActive: true }).select('status'),
+    Bus.find({ isActive: true, isDemoData: { $ne: true } }).select('status'),
     User.countDocuments({ role: 'driver', isActive: true, deletedAt: null }),
     User.countDocuments({ role: 'student', isActive: true, deletedAt: null, approvalStatus: 'approved' }),
     User.countDocuments({ role: 'student', deletedAt: null, approvalStatus: 'pending' }),
-    Route.countDocuments({ isActive: true }),
-    Trip.countDocuments({ status: 'active' }),
-    Trip.countDocuments({ status: 'active', tripCondition: 'delayed' }),
+    Route.countDocuments({ isActive: true, isDemoData: { $ne: true } }),
+    Trip.countDocuments({ status: 'active', isSimulated: { $ne: true } }),
+    Trip.countDocuments({ status: 'active', tripCondition: 'delayed', isSimulated: { $ne: true } }),
     Incident.countDocuments({ status: { $in: ['open', 'acknowledged', 'in_progress'] } }),
     AttendanceRequest.countDocuments({ status: 'pending' }),
     AuditLog.find().populate('actor', 'name role').sort({ createdAt: -1 }).limit(12),
@@ -85,7 +85,7 @@ export const getReports = asyncHandler(async (req, res) => {
   }
 
   const [trips, incidents, buses] = await Promise.all([
-    Trip.find(dateFilter)
+    Trip.find({ ...dateFilter, isSimulated: { $ne: true } })
       .populate('bus', 'busNumber registrationNumber capacity')
       .populate('route', 'routeCode routeName')
       .populate('driver', 'name driverId')
@@ -97,7 +97,7 @@ export const getReports = asyncHandler(async (req, res) => {
       .populate('route', 'routeCode routeName')
       .sort({ createdAt: -1 })
       .limit(500),
-    Bus.find({ isActive: true }).select('busNumber capacity status'),
+    Bus.find({ isActive: true, isDemoData: { $ne: true } }).select('busNumber capacity status'),
   ]);
 
   const busUtilizationMap = new Map();

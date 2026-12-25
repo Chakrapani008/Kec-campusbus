@@ -25,7 +25,7 @@ export const RouteTimeline: React.FC<RouteTimelineProps> = ({
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-display font-extrabold text-lg">Route Progress</h2>
         <span className="text-[10px] font-extrabold uppercase nb-badge bg-[#A2DCF3] text-[#111111]">
-          {fleetItem.activeTrip?.isSimulated ? 'Demo GPS' : 'Live GPS'}
+          Live GPS
         </span>
       </div>
       <div className="max-h-[520px] overflow-y-auto pr-1">

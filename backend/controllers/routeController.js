@@ -1,10 +1,21 @@
 import { Route } from '../models/Route.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { recordAudit } from '../services/auditService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 
 export const listRoutes = asyncHandler(async (req, res) => {
-  const filter = {};
+  const filter = { isDemoData: { $ne: true } };
   if (req.query.activeOnly === 'true') filter.isActive = true;
+
+  if (req.user.role === 'student') {
+    const { assignedRouteId } = await resolveStudentAssignment(req.user);
+    if (!assignedRouteId) {
+      return res.json({ success: true, routes: [] });
+    }
+    filter._id = assignedRouteId;
+    filter.isActive = true;
+  }
+
   if (req.query.search) {
     const rx = new RegExp(req.query.search.trim(), 'i');
     filter.$or = [
@@ -19,6 +30,13 @@ export const listRoutes = asyncHandler(async (req, res) => {
 });
 
 export const getRouteById = asyncHandler(async (req, res) => {
+  if (req.user.role === 'student') {
+    const { assignedRouteId } = await resolveStudentAssignment(req.user);
+    if (!assignedRouteId || String(req.params.id) !== assignedRouteId) {
+      throw new AppError('Access denied. You can only view your assigned route.', 403);
+    }
+  }
+
   const route = await Route.findById(req.params.id);
   if (!route) throw new AppError('Route not found.', 404);
   res.json({ success: true, route });

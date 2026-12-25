@@ -7,7 +7,9 @@ import { Notification } from '../models/Notification.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { buildLiveFleetSnapshot } from '../services/fleetService.js';
 import { resolveEffectiveDriverForBus } from '../services/driverResolutionService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 import { recordAudit } from '../services/auditService.js';
+import { getIo } from '../sockets/socketHandler.js';
 
 function formatStudentDriverDetails(snapshot) {
   if (!snapshot || !snapshot.driver) {
@@ -44,24 +46,31 @@ function formatStudentDriverDetails(snapshot) {
 
 export const getStudentDashboard = asyncHandler(async (req, res) => {
   const student = req.user;
-  const assignedBusId = student.assignedBus?._id || student.assignedBus || null;
-  const assignedRouteId = student.assignedRoute?._id || student.assignedRoute || null;
+  const { assignedBusId, assignedRouteId } = await resolveStudentAssignment(student);
 
   const [fleetSnapshot, schedules, announcements, unreadCount] = await Promise.all([
+    assignedBusId ? buildLiveFleetSnapshot({ busId: assignedBusId }) : Promise.resolve([]),
     assignedBusId
-      ? buildLiveFleetSnapshot({ busId: assignedBusId })
+      ? Schedule.find({
+          isActive: true,
+          bus: assignedBusId,
+        })
+          .populate('route', 'routeCode routeName origin destination')
+          .populate('bus', 'busNumber status')
+          .populate('driver', 'name driverId phone')
+          .sort({ shift: 1, departureTime: 1 })
+          .limit(10)
       : assignedRouteId
-        ? buildLiveFleetSnapshot({ routeId: assignedRouteId })
+        ? Schedule.find({
+            isActive: true,
+            route: assignedRouteId,
+          })
+            .populate('route', 'routeCode routeName origin destination')
+            .populate('bus', 'busNumber status')
+            .populate('driver', 'name driverId phone')
+            .sort({ shift: 1, departureTime: 1 })
+            .limit(10)
         : Promise.resolve([]),
-    Schedule.find({
-      isActive: true,
-      ...(assignedRouteId ? { route: assignedRouteId } : {}),
-    })
-      .populate('route', 'routeCode routeName origin destination')
-      .populate('bus', 'busNumber status')
-      .populate('driver', 'name driverId phone')
-      .sort({ shift: 1, departureTime: 1 })
-      .limit(10),
     Announcement.find({
       isPublished: true,
       isArchived: false,
@@ -177,17 +186,22 @@ export const adminAssignStudentTransport = asyncHandler(async (req, res) => {
   const student = await User.findOne({ _id: req.params.id, role: 'student' });
   if (!student) throw new AppError('Student not found.', 404);
 
+  const prevBusId = student.assignedBus ? String(student.assignedBus) : null;
+  const prevRouteId = student.assignedRoute ? String(student.assignedRoute) : null;
   const { assignedBus, assignedRoute } = req.validated;
 
   if (assignedBus) {
     const bus = await Bus.findById(assignedBus);
     if (!bus) throw new AppError('Assigned bus not found.', 400);
     student.assignedBus = bus._id;
-    if (!assignedRoute && bus.assignedRoute) {
-      student.assignedRoute = bus.assignedRoute;
+    if (assignedRoute === undefined) {
+      student.assignedRoute = bus.assignedRoute || null;
     }
   } else if (assignedBus === null) {
     student.assignedBus = null;
+    if (assignedRoute === undefined) {
+      student.assignedRoute = null;
+    }
   }
 
   if (assignedRoute) {
@@ -203,6 +217,37 @@ export const adminAssignStudentTransport = asyncHandler(async (req, res) => {
   const updated = await User.findById(student._id)
     .populate('assignedBus', 'busNumber registrationNumber')
     .populate('assignedRoute', 'routeCode routeName origin');
+
+  const newBusId = student.assignedBus ? String(student.assignedBus) : null;
+  const newRouteId = student.assignedRoute ? String(student.assignedRoute) : null;
+
+  const io = getIo();
+  if (io) {
+    const studentSockets = await io.in(`user:${student._id}`).fetchSockets();
+    for (const sock of studentSockets) {
+      if (prevBusId && prevBusId !== newBusId) {
+        sock.leave(`bus:${prevBusId}`);
+      }
+      if (prevRouteId && prevRouteId !== newRouteId) {
+        sock.leave(`route:${prevRouteId}`);
+      }
+      if (newBusId) {
+        sock.join(`bus:${newBusId}`);
+      }
+      if (newRouteId) {
+        sock.join(`route:${newRouteId}`);
+      }
+      if (sock.user) {
+        sock.user.assignedBus = student.assignedBus;
+        sock.user.assignedRoute = student.assignedRoute;
+      }
+    }
+
+    io.to(`user:${student._id}`).emit('student:assignment-updated', {
+      assignedBus: newBusId,
+      assignedRoute: newRouteId,
+    });
+  }
 
   await recordAudit({
     actor: req.user._id,

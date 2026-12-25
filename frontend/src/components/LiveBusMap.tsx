@@ -196,11 +196,6 @@ const AnimatedBusMarker: React.FC<{
               {new Date(item.activeTrip.lastLocationAt).toLocaleTimeString()}
             </div>
           )}
-          {item.activeTrip?.isSimulated && (
-            <div className="text-[11px] font-bold text-amber-700">
-              Demo GPS Simulation
-            </div>
-          )}
         </div>
       </Popup>
     </Marker>

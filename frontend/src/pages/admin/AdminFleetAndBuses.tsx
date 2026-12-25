@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Plus, ArrowUp, ArrowDown, Trash2, Play, Square, Power, Edit3, RefreshCw } from 'lucide-react';
+import React, { useState } from 'react';
+import { Plus, ArrowUp, ArrowDown, Trash2, Power, Edit3, RefreshCw } from 'lucide-react';
 import { LiveBusMap } from '../../components/LiveBusMap';
 import { api, extractErrorMessage } from '../../services/api';
 import { Bus, BusRoute, FleetTrackingItem, UserSummary } from '../../types';
@@ -7,72 +7,38 @@ import { Bus, BusRoute, FleetTrackingItem, UserSummary } from '../../types';
 interface FleetMonitoringProps {
   fleet: FleetTrackingItem[];
   onRefresh: () => void;
-  setNotice: (msg: string, isErr?: boolean) => void;
+}
+
+function getFleetStatusMeta(item: FleetTrackingItem): { label: string; badgeClass: string } {
+  if (!item.driver || item.trackingStatus === 'needs_driver') {
+    return { label: 'NEEDS DRIVER', badgeClass: 'bg-[#FFA1AD] text-[#111111]' };
+  }
+  if (item.trackingStatus === 'live') {
+    return { label: 'LIVE', badgeClass: 'bg-[#B9EFA5] text-[#111111]' };
+  }
+  if (item.trackingStatus === 'offline_stale') {
+    return { label: 'GPS OFFLINE', badgeClass: 'bg-[#EF4444] text-white' };
+  }
+  if (item.trackingStatus === 'waiting_for_gps') {
+    return { label: 'WAITING FOR GPS', badgeClass: 'bg-[#D1D5DB] text-[#111111]' };
+  }
+  if (item.trackingStatus === 'completed') {
+    return { label: 'COMPLETED', badgeClass: 'bg-[#B9EFA5] text-[#111111]' };
+  }
+  if (item.trackingStatus === 'maintenance') {
+    return { label: 'MAINTENANCE', badgeClass: 'bg-[#FFDF00] text-[#111111]' };
+  }
+  return { label: 'IDLE', badgeClass: 'bg-[#FFDF00] text-[#111111]' };
 }
 
 export const AdminLiveFleetPanel: React.FC<FleetMonitoringProps> = ({
   fleet,
   onRefresh,
-  setNotice,
 }) => {
-  const [simulatingBusId, setSimulatingBusId] = useState<string>('');
-  const [autoRunningBusId, setAutoRunningBusId] = useState<string | null>(null);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!autoRunningBusId) {
-      if (timerRef.current) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      return;
-    }
-
-    const runStep = async () => {
-      try {
-        await api.post('/tracking/simulate-demo', { busId: autoRunningBusId });
-        onRefresh();
-      } catch (err) {
-        setNotice(extractErrorMessage(err), true);
-        setAutoRunningBusId(null);
-      }
-    };
-
-    runStep();
-    timerRef.current = window.setInterval(runStep, 2200);
-
-    return () => {
-      if (timerRef.current) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, [autoRunningBusId, onRefresh, setNotice]);
-
-  const handleSimulateStep = async (busId: string) => {
-    setSimulatingBusId(busId);
-    try {
-      const res = await api.post('/tracking/simulate-demo', { busId });
-      setNotice(
-        `Simulated demo GPS step for ${res.data.simulation.busNumber} (isolated demo mode).`
-      );
-      onRefresh();
-    } catch (err) {
-      setNotice(extractErrorMessage(err), true);
-    } finally {
-      setSimulatingBusId('');
-    }
-  };
-
   return (
     <div className="space-y-5">
       <div className="nb-card bg-[#FFA1AD] text-[#111111] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display font-extrabold text-2xl">Live Fleet Monitoring</h2>
-          <p className="text-xs font-bold">
-            Real-time Socket.IO fleet positions across Kongu Engineering College routes.
-          </p>
-        </div>
+        <h2 className="font-display font-extrabold text-2xl">Live Fleet Monitoring</h2>
         <button type="button" onClick={onRefresh} className="nb-btn px-4 py-2 text-xs">
           Refresh Snapshot
         </button>
@@ -81,112 +47,69 @@ export const AdminLiveFleetPanel: React.FC<FleetMonitoringProps> = ({
       <LiveBusMap fleet={fleet} height="430px" />
 
       <div className="nb-card-surface p-5 overflow-x-auto">
-        <table className="w-full text-sm text-left">
-          <thead>
-            <tr className="border-b-2 border-[#111111] dark:border-[#FAFBF1]">
-              <th className="py-2 pr-3 font-extrabold">Bus</th>
-              <th className="py-2 pr-3 font-extrabold">Route</th>
-              <th className="py-2 pr-3 font-extrabold">Driver</th>
-              <th className="py-2 pr-3 font-extrabold">Status</th>
-              <th className="py-2 pr-3 font-extrabold">Next Stop</th>
-              <th className="py-2 pr-3 font-extrabold">ETA</th>
-              <th className="py-2 pr-3 font-extrabold">Updated</th>
-              <th className="py-2 font-extrabold">Demo Simulator</th>
-            </tr>
-          </thead>
-          <tbody>
-            {fleet.map((item) => (
-              <tr key={item.bus._id} className="border-b border-[#111111]/15">
-                <td className="py-2.5 pr-3 font-extrabold">
-                  {item.bus.busNumber}
-                  {item.bus.isDemoData && (
-                    <span className="ml-1.5 text-[10px] bg-[#A2DCF3] text-[#111111] px-1.5 py-0.5 rounded border border-[#111111]">
-                      DEMO
-                    </span>
-                  )}
-                </td>
-                <td className="py-2.5 pr-3 font-semibold">{item.route?.routeName || '—'}</td>
-                <td className="py-2.5 pr-3 font-semibold">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>{item.driver?.name || 'Unassigned'}</span>
-                    {item.driverAssignmentStatus === 'Temporary' && (
-                      <span className="nb-badge bg-[#FFDF00] text-[#111111] text-[9px] px-1.5 py-0">
-                        Temporary Driver
-                      </span>
-                    )}
-                    {item.bus.requiresDriverAssignment && !item.driver && (
-                      <span className="nb-badge bg-[#FFA1AD] text-[#111111] text-[9px] px-1.5 py-0">
-                        Needs Driver
-                      </span>
-                    )}
-                  </div>
-                </td>
-                <td className="py-2.5 pr-3">
-                  <span
-                    className={`nb-badge text-[10px] px-2 py-0.5 text-[#111111] ${
-                      item.trackingStatus === 'live'
-                        ? 'bg-[#B9EFA5]'
-                        : item.trackingStatus === 'offline_stale'
-                          ? 'bg-[#FFA1AD]'
-                          : 'bg-[#FFDF00]'
-                    }`}
-                  >
-                    {item.trackingStatus}
-                  </span>
-                </td>
-                <td className="py-2.5 pr-3 font-bold">{item.progress.nextStop?.name || '—'}</td>
-                <td className="py-2.5 pr-3 font-extrabold">{item.eta.etaLabel}</td>
-                <td className="py-2.5 pr-3 text-xs">
-                  {item.activeTrip?.lastLocationAt
-                    ? new Date(item.activeTrip.lastLocationAt).toLocaleTimeString()
-                    : '—'}
-                </td>
-                <td className="py-2.5">
-                  {item.bus.isDemoData ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        disabled={simulatingBusId === item.bus._id}
-                        onClick={() => handleSimulateStep(item.bus._id)}
-                        className="nb-btn px-2.5 py-1 text-xs inline-flex items-center gap-1"
-                      >
-                        <Play className="w-3 h-3" />
-                        Step GPS
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAutoRunningBusId((prev) =>
-                            prev === item.bus._id ? null : item.bus._id
-                          )
-                        }
-                        className={`px-2.5 py-1 text-xs font-extrabold rounded-md border-2 border-[#111111] inline-flex items-center gap-1 ${
-                          autoRunningBusId === item.bus._id
-                            ? 'bg-[#FFA1AD] text-[#111111]'
-                            : 'bg-[#B9EFA5] text-[#111111]'
-                        }`}
-                      >
-                        {autoRunningBusId === item.bus._id ? (
-                          <>
-                            <Square className="w-3 h-3 fill-current" />
-                            Stop Run
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3 h-3 fill-current" />
-                            Auto-Run
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="text-xs opacity-60">Live only</span>
-                  )}
-                </td>
+        {fleet.length === 0 ? (
+          <p className="text-sm font-semibold opacity-75">No operational buses found.</p>
+        ) : (
+          <table className="w-full text-sm text-left table-auto">
+            <thead>
+              <tr className="border-b-2 border-[#111111] dark:border-[#FAFBF1]">
+                <th className="py-2 pr-4 font-extrabold">Bus</th>
+                <th className="py-2 pr-4 font-extrabold">Route</th>
+                <th className="py-2 pr-4 font-extrabold">Driver</th>
+                <th className="py-2 pr-4 font-extrabold">Status</th>
+                <th className="py-2 pr-4 font-extrabold">Next Stop</th>
+                <th className="py-2 pr-4 font-extrabold">ETA</th>
+                <th className="py-2 font-extrabold">Last Updated</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {fleet.map((item) => {
+                const statusMeta = getFleetStatusMeta(item);
+                return (
+                  <tr
+                    key={item.bus._id}
+                    className="border-b border-[#111111]/15 dark:border-[#FAFBF1]/15"
+                  >
+                    <td className="py-3 pr-4 font-extrabold whitespace-nowrap">
+                      {item.bus.busNumber}
+                    </td>
+                    <td className="py-3 pr-4 font-semibold">
+                      {item.route?.routeName || '—'}
+                    </td>
+                    <td className="py-3 pr-4 font-semibold">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{item.driver?.name || 'Unassigned'}</span>
+                        {item.driverAssignmentStatus === 'Temporary' && (
+                          <span className="nb-badge bg-[#FFDF00] text-[#111111] text-[9px] px-1.5 py-0">
+                            Temporary Driver
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 pr-4 whitespace-nowrap">
+                      <span
+                        className={`nb-badge text-[10px] px-2.5 py-0.5 ${statusMeta.badgeClass}`}
+                      >
+                        {statusMeta.label}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4 font-bold">
+                      {item.progress.nextStop?.name || '—'}
+                    </td>
+                    <td className="py-3 pr-4 font-extrabold whitespace-nowrap">
+                      {item.eta.etaLabel}
+                    </td>
+                    <td className="py-3 text-xs font-semibold whitespace-nowrap">
+                      {item.activeTrip?.lastLocationAt
+                        ? new Date(item.activeTrip.lastLocationAt).toLocaleTimeString()
+                        : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

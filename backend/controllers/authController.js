@@ -1,13 +1,39 @@
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { env } from '../config/env.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
-import { signToken } from '../middleware/auth.js';
+import {
+  signToken,
+  SESSION_COOKIE_NAME,
+  extractAuthTokenFromRequest,
+} from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
 import { sendPasswordResetEmail } from '../services/emailService.js';
 import { getIo } from '../sockets/socketHandler.js';
 
 const BCRYPT_ROUNDS = 10;
+
+function getCookieBaseOptions() {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.nodeEnv === 'production',
+    path: '/',
+  };
+}
+
+function setPersistentSessionCookie(res, token) {
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    ...getCookieBaseOptions(),
+    maxAge: env.persistentSessionDays * 24 * 60 * 60 * 1000,
+  });
+}
+
+function clearPersistentSessionCookie(res) {
+  res.clearCookie(SESSION_COOKIE_NAME, getCookieBaseOptions());
+}
 
 function sanitizeUser(user) {
   return {
@@ -76,7 +102,7 @@ export const registerStudent = asyncHandler(async (req, res) => {
 
 export const loginByRole = (expectedRole) =>
   asyncHandler(async (req, res) => {
-    const { identifier, email, password } = req.validated;
+    const { identifier, email, password, rememberMe = false } = req.validated;
     const lookupValue = (identifier || email || '').trim();
 
     if (!lookupValue) {
@@ -144,7 +170,12 @@ export const loginByRole = (expectedRole) =>
     user.lastLoginAt = new Date();
     await user.save();
 
-    const token = signToken(user);
+    const token = signToken(user, { rememberMe: Boolean(rememberMe) });
+    if (rememberMe) {
+      setPersistentSessionCookie(res, token);
+    } else {
+      clearPersistentSessionCookie(res);
+    }
 
     await recordAudit({
       actor: user._id,
@@ -158,6 +189,7 @@ export const loginByRole = (expectedRole) =>
     res.json({
       success: true,
       token,
+      rememberMe: Boolean(rememberMe),
       user: sanitizeUser(user),
     });
   });
@@ -272,6 +304,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
   if (io) {
     io.in(`user:${user._id}`).disconnectSockets(true);
   }
+  clearPersistentSessionCookie(res);
 
   await recordAudit({
     actor: user._id,
@@ -285,11 +318,19 @@ export const resetPassword = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     role: user.role,
-    message: 'Password has been reset successfully. You can now log in.',
+    message: 'Password reset successfully. Please login with your new password.',
   });
 });
 
 export const logout = asyncHandler(async (req, res) => {
+  await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
+
+  const io = getIo();
+  if (io) {
+    io.in(`user:${req.user._id}`).disconnectSockets(true);
+  }
+  clearPersistentSessionCookie(res);
+
   await recordAudit({
     actor: req.user._id,
     actorRole: req.user.role,
@@ -303,4 +344,24 @@ export const logout = asyncHandler(async (req, res) => {
     success: true,
     message: 'Logged out successfully.',
   });
+});
+
+export const clearSession = asyncHandler(async (req, res) => {
+  const { token } = extractAuthTokenFromRequest(req);
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, env.jwtSecret);
+      if (decoded?.sub) {
+        await User.findByIdAndUpdate(decoded.sub, { $inc: { tokenVersion: 1 } });
+        const io = getIo();
+        if (io) {
+          io.in(`user:${decoded.sub}`).disconnectSockets(true);
+        }
+      }
+    } catch {
+      // ignore expired/invalid token when clearing saved session cookie
+    }
+  }
+  clearPersistentSessionCookie(res);
+  res.json({ success: true, message: 'Saved session cleared.' });
 });

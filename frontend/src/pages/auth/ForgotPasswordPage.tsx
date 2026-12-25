@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { KeyRound, Mail, ArrowRight } from 'lucide-react';
+import { KeyRound, Mail, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { AuthLayout } from './AuthLayout';
-import { api, extractErrorMessage } from '../../services/api';
+import { api, extractErrorMessage, clearAllRememberedLogins } from '../../services/api';
 
 const LOGIN_ROUTE_BY_ROLE: Record<string, string> = {
   student: '/login/student',
@@ -19,6 +19,7 @@ export const ForgotPasswordPage: React.FC = () => {
   const [token, setToken] = useState(urlToken);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [step, setStep] = useState<'request' | 'reset'>(urlToken ? 'reset' : 'request');
   const [resetRole, setResetRole] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -73,6 +74,14 @@ export const ForgotPasswordPage: React.FC = () => {
         token: token.trim(),
         newPassword,
       });
+      clearAllRememberedLogins();
+      localStorage.removeItem('kec_token');
+      sessionStorage.removeItem('kec_token');
+      setEmail('');
+      setToken('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
       setMessage(res.data.message);
       setResetRole(res.data.role || 'student');
     } catch (err) {
@@ -128,7 +137,7 @@ export const ForgotPasswordPage: React.FC = () => {
             className="nb-btn w-full py-3 flex items-center justify-center gap-2"
           >
             <Mail className="w-4 h-4" />
-            {loading ? 'Sending Reset Email...' : 'Send Password Reset Email'}
+            {loading ? 'Sending Reset Email...' : 'Request Reset Token'}
           </button>
           <button
             type="button"
@@ -157,20 +166,30 @@ export const ForgotPasswordPage: React.FC = () => {
           </div>
           <div>
             <label className="block text-sm font-extrabold mb-1">New Password</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="Minimum 6 characters"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="nb-input"
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                placeholder="Minimum 6 characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="nb-input pr-11"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#111111]"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
           <div>
             <label className="block text-sm font-extrabold mb-1">Confirm New Password</label>
             <input
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               required
               minLength={6}
               placeholder="Re-enter new password"

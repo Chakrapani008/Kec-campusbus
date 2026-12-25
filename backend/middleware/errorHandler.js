@@ -32,9 +32,6 @@ export function errorHandler(err, req, res, _next) {
   } else if (err.name === 'CastError') {
     statusCode = 400;
     message = `Invalid identifier for ${err.path}`;
-  } else if (err.name === 'MulterError') {
-    statusCode = 400;
-    message = err.message || 'File upload failed';
   } else if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
     statusCode = 401;
     message = 'Session expired or invalid token';

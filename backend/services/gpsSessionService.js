@@ -181,7 +181,7 @@ export async function closeAllOpenSessionsForTrip(tripId, reason = 'trip_ended',
 }
 
 export async function listRecentBusActivity(limit = 50) {
-  const sessions = await GpsSession.find()
+  const sessions = await GpsSession.find({ isSimulated: { $ne: true } })
     .sort({ lastActivityAt: -1, gpsOnAt: -1 })
     .limit(limit)
     .lean();

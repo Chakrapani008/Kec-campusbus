@@ -87,7 +87,7 @@ export const ProfilePanel: React.FC = () => {
           type="button"
           onClick={async () => {
             await logout();
-            navigate('/');
+            navigate('/', { replace: true });
           }}
           className="nb-btn-white px-4 py-2.5 text-sm inline-flex items-center gap-2"
         >

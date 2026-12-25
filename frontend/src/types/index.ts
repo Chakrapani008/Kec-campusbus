@@ -116,7 +116,14 @@ export interface FleetTrackingItem {
   driverAssignmentStatus?: 'Regular' | 'Temporary' | 'Unassigned';
   route: BusRoute | null;
   activeTrip: Trip | null;
-  trackingStatus: 'live' | 'offline_stale' | 'idle' | 'maintenance';
+  trackingStatus:
+    | 'live'
+    | 'offline_stale'
+    | 'idle'
+    | 'maintenance'
+    | 'needs_driver'
+    | 'waiting_for_gps'
+    | 'completed';
   isGpsStale: boolean;
   progress: {
     currentStop: RouteStop | null;
@@ -218,53 +225,6 @@ export interface DriverDetails {
   routeName: string;
   tripStatus: string;
   assignmentStatus: 'Regular' | 'Temporary';
-}
-
-export interface BusFeePaymentEntry {
-  _id?: string;
-  amount: number;
-  paymentDate: string;
-  paymentMethod: string;
-  transactionId?: string;
-  receiptReference?: string;
-  remarks?: string;
-  verified: boolean;
-  recordedAt?: string;
-}
-
-export interface BusFeeReceiptItem {
-  _id: string;
-  student: string | UserSummary;
-  collegeName: string;
-  studentName: string;
-  rollNumber: string;
-  department: string;
-  yearOfStudy: number;
-  academicYear: string;
-  busNumber: string;
-  routeName: string;
-  boardingPoint?: string;
-  receiptNumber: string;
-  totalBusFee: number;
-  amountPaid: number;
-  remainingBalance: number;
-  paymentDate?: string | null;
-  paymentMethod?: string;
-  transactionId?: string;
-  paymentStatus: 'Paid' | 'Pending' | 'Partially Paid';
-  payments: BusFeePaymentEntry[];
-  uploadedReceipt?: {
-    fileName: string;
-    originalName: string;
-    mimeType: string;
-    size: number;
-    uploadedAt: string;
-  } | null;
-  isGenerated?: boolean;
-  generatedAt?: string | null;
-  notes?: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface DriverReplacementItem {

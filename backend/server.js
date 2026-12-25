@@ -1,10 +1,13 @@
 import http from 'http';
 import app from './app.js';
-import { env } from './config/env.js';
+import { env, validateStartupEnvironment } from './config/env.js';
 import { connectDatabase } from './config/db.js';
 import { initSocketServer } from './sockets/socketHandler.js';
 
 async function startServer() {
+  const warnings = validateStartupEnvironment();
+  warnings.forEach((w) => console.warn(`[KEC CampusBus Config Warning] ${w}`));
+
   await connectDatabase();
   const httpServer = http.createServer(app);
   initSocketServer(httpServer);

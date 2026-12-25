@@ -4,12 +4,32 @@ import { Route } from '../models/Route.js';
 import { User } from '../models/User.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { recordAudit } from '../services/auditService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 
 export const listSchedules = asyncHandler(async (req, res) => {
   const filter = {};
   if (req.query.shift) filter.shift = req.query.shift;
   if (req.query.routeId) filter.route = req.query.routeId;
   if (req.query.activeOnly === 'true') filter.isActive = true;
+
+  if (req.user.role === 'student') {
+    const { assignedBusId, assignedRouteId } = await resolveStudentAssignment(req.user);
+    if (req.query.busId && (!assignedBusId || String(req.query.busId) !== assignedBusId)) {
+      throw new AppError('Access denied. You can only view schedules for your assigned bus.', 403);
+    }
+    if (req.query.routeId && (!assignedRouteId || String(req.query.routeId) !== assignedRouteId)) {
+      throw new AppError('Access denied. You can only view schedules for your assigned route.', 403);
+    }
+    if (!assignedBusId && !assignedRouteId) {
+      return res.json({ success: true, schedules: [] });
+    }
+    filter.isActive = true;
+    if (assignedBusId) {
+      filter.bus = assignedBusId;
+    } else if (assignedRouteId) {
+      filter.route = assignedRouteId;
+    }
+  }
 
   const schedules = await Schedule.find(filter)
     .populate('route', 'routeCode routeName origin destination stops')

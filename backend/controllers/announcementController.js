@@ -3,6 +3,7 @@ import { Notification } from '../models/Notification.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { dispatchAnnouncementNotifications } from '../services/notificationService.js';
 import { recordAudit } from '../services/auditService.js';
+import { resolveStudentAssignment } from '../services/studentAccessService.js';
 import { emitToAuthorizedRooms } from '../sockets/socketHandler.js';
 
 export const listAnnouncements = asyncHandler(async (req, res) => {
@@ -11,7 +12,11 @@ export const listAnnouncements = asyncHandler(async (req, res) => {
     filter.isPublished = true;
     filter.isArchived = false;
     filter.targetRoles = req.user.role;
-    const assignedRouteId = req.user.assignedRoute?._id || req.user.assignedRoute;
+    let assignedRouteId = req.user.assignedRoute?._id || req.user.assignedRoute;
+    if (req.user.role === 'student') {
+      const assignment = await resolveStudentAssignment(req.user);
+      assignedRouteId = assignment.assignedRouteId;
+    }
     filter.$or = [
       { targetRoute: null },
       ...(assignedRouteId ? [{ targetRoute: assignedRouteId }] : []),

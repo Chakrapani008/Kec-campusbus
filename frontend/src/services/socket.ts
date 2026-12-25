@@ -6,7 +6,7 @@ const SOCKET_URL =
 
 let socket: Socket | null = null;
 
-export function connectSocket(token: string): Socket {
+export function connectSocket(token?: string | null): Socket {
   if (socket && socket.connected) {
     return socket;
   }
@@ -14,7 +14,8 @@ export function connectSocket(token: string): Socket {
     socket.disconnect();
   }
   socket = io(SOCKET_URL, {
-    auth: { token },
+    ...(token ? { auth: { token } } : {}),
+    withCredentials: true,
     transports: ['websocket', 'polling'],
     reconnectionAttempts: 10,
     reconnectionDelay: 1500,
